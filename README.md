@@ -12,7 +12,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript 5.9" /></a>
   <a href="apps/web/package.json"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 19" /></a>
   <br />
-  <a href="apps/browser-agent/package.json"><img src="https://img.shields.io/badge/Playwright-1.64-2EAD33?style=flat-square" alt="Playwright 1.64" /></a>
+  <a href="docs/browser-runtime.md"><img src="https://img.shields.io/badge/Chrome-MV3%20%2B%20CDP-2EAD33?style=flat-square" alt="Chrome MV3 + CDP" /></a>
   <a href="compose.yaml"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose" /></a>
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-Streamable_HTTP-8B5CF6?style=flat-square&amp;logo=modelcontextprotocol&amp;logoColor=white" alt="MCP Streamable HTTP" /></a>
   <a href="#安装-chrome-fleet-skill"><img src="https://img.shields.io/badge/Skill-Codex_%7C_Claude_Code-7160D3?style=flat-square" alt="Skill: Codex / Claude Code" /></a>
@@ -172,7 +172,7 @@ MCP 已集成在管理服务中。使用 Streamable HTTP 时，直接填写以�
 
 本机和局域网访问 MCP 都需要令牌。使用初始管理员令牌登录后，可在“MCP”页点击“显示令牌”并复制。若客户端使用请求头配置，填写 `Authorization: Bearer <平台访问令牌>`。
 
-管理页面左侧的“MCP”提供服务地址复制、搜索以及 **6 类、34 个工具**的说明和权限标记。
+管理页面左侧的“MCP”提供服务地址复制、搜索以及 **7 类、43 个工具**的说明和权限标记。
 
 [![MCP 接入：服务地址、认证说明及工具目录](docs/images/screenshots/mcp-integration.png)](docs/images/screenshots/mcp-integration.png)
 
@@ -189,7 +189,7 @@ MCP 已集成在管理服务中。使用 Streamable HTTP 时，直接填写以�
 3. 使用 `browser_navigate`、`browser_click`、`browser_fill`、`browser_extract` 等单步工具，或用 `jobs_submit` 提交多步任务。
 4. 根据返回的 `jobId`，通过 `jobs_get` 查询进度与结果。
 
-网页自动化需要目标实例处于**自动化模式**。工具操作继续使用该实例的用户目录和网站会话；有人工接管时，先完成人工操作并结束接管，再继续自动化。
+普通 Chrome（VNC）可通过签名扩展管理标签页和自动导出 Cookie，默认覆盖全部站点。内网视觉和外部桌面控制需要单独授权。定位器、网页截图与站点状态迁移需要**自动化模式**。工具操作继续使用该实例的用户目录和网站会话；有人工接管时，先完成人工操作并结束接管，再继续自动化。
 
 ### 简单例子：打开网页并提取标题
 
@@ -293,8 +293,8 @@ python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py desktop --name chro
 | --- | --- | --- |
 | 管理界面 | React 19 · Vite 7 · TypeScript 5.9 | 账号、实例、远程桌面和任务管理 |
 | 控制服务 | Node.js 24 LTS · Fastify 5 | 身份认证、实例授权、任务编排与更新调度 |
-| AI 接入 | MCP SDK 1.32 · Streamable HTTP / stdio | 向 AI 提供 34 个工具，复用 REST 的权限和队列 |
-| 浏览器与桌面 | Chrome · Playwright 1.64 · noVNC | 普通 Chrome 人工桌面与自动化模式切换 |
+| AI 接入 | MCP SDK 1.32 · Streamable HTTP / stdio | 向 AI 提供 43 个工具，复用 REST 的权限和队列 |
+| 浏览器与桌面 | Chrome · MV3 · CDP · noVNC | 普通 Chrome 人工桌面与自动化模式切换 |
 | 持久化 | SQLite WAL · AES-256-GCM | 保存任务状态、账号目录及加密凭据与备份 |
 | 运行与隔离 | Docker Compose · Linux x86_64 | 实例生命周期、独立用户目录与网络规则 |
 
@@ -318,6 +318,7 @@ flowchart LR
 | [MCP 使用文档](docs/mcp.md) | HTTP 连接、认证、工具权限、客户端代码与 stdio |
 | [Chrome Fleet Skill](skills/chrome-fleet/SKILL.md) | Codex / Claude Code 安装、自动部署接入、指定账号操作与人工接管 |
 | [REST API 与 TypeScript SDK](docs/api.md) | 接口、异步任务、幂等与代码示例 |
+| [浏览器运行方式与视觉任务](docs/browser-runtime.md) | 自动导出、扩展权限、内网模型与外部桌面控制 |
 | [账号登录与会话恢复](docs/session-recovery.md) | 人工登录、账号确认、Cookie、网站存储及完整快照 |
 | [架构与版本](docs/architecture.md) | 组件、数据目录、固定依赖版本及运行机制 |
 | [验证记录](docs/validation.md) / [界面验证](docs/validation-ui.md) | 已覆盖的检查、验收记录与现有限制 |

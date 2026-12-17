@@ -16,12 +16,12 @@ const locator = z.object({
   label: z.string().max(1000).optional(), text: z.string().max(1000).optional(), iframe: z.string().max(2000).optional(),
 }).strict().refine(v => [v.css, v.role, v.label, v.text].filter(Boolean).length === 1, '定位器必须恰好指定一种定位方式');
 const browserStep = z.object({
-  action: z.enum(['goto', 'click', 'fill', 'press', 'select', 'waitFor', 'extractText', 'screenshot', 'pages', 'newPage', 'switchPage', 'assertText', 'upload', 'download', 'waitPopup']),
+  action: z.enum(['goto', 'click', 'fill', 'press', 'select', 'waitFor', 'extractText', 'screenshot', 'pages', 'newPage', 'closePage', 'switchPage', 'requireHuman', 'assertText', 'upload', 'download', 'waitPopup']),
   locator: locator.optional(), pageId: z.string().max(80).optional(), url: z.string().url().max(8000).optional(),
   value: z.string().max(100_000).optional(), text: z.string().max(10000).optional(), key: z.string().max(100).optional(),
   values: z.array(z.string().max(1000)).max(100).optional(), timeoutMs: z.number().int().min(1).max(120000).optional(),
   state: z.enum(['attached', 'detached', 'visible', 'hidden']).optional(), fullPage: z.boolean().optional(),
-  artifactId: identifier.optional(),
+  artifactId: identifier.optional(), reason:z.string().max(500).optional(),
 }).strict();
 const proxy = {
   enabled: z.boolean(), scheme: z.enum(['http', 'https', 'socks5']).optional(), host: z.string().min(1).max(253).optional(),
@@ -35,7 +35,7 @@ const output = {
 type Input = Record<string, unknown>;
 type ToolDefinition = {
   name: string; description: string; schema: z.ZodRawShape; scope: string;
-  readonly?: boolean; destructive?: boolean; idempotent?: boolean; openWorld?: boolean;
+  additionalScopes?: string[]; readonly?: boolean; destructive?: boolean; idempotent?: boolean; openWorld?: boolean;
   invoke: (args: Input, call: ApiCall) => ReturnType<ApiCall>;
 };
 function path(profileId: unknown, suffix = '') { return `/api/v1/profiles/${encodeURIComponent(String(profileId))}${suffix}`; }
@@ -74,9 +74,136 @@ const tools: ToolDefinition[] = [
   { name: 'browser_extract', description: '提交文本提取，结果通过 jobs_get 获取；页面文本可能敏感。权限：automate。', scope: 'automate', openWorld: true, schema: { ...profile, ...expectedAccount, pageId: z.string().max(80).optional(), locator: locator.optional(), ...duration, ...idem }, invoke: singleStep('extractText', ['pageId', 'locator']) },
   { name: 'browser_screenshot', description: '提交截图操作，返回 artifact 引用；人工登录期间不允许截图。权限：automate。', scope: 'automate', schema: { ...profile, ...expectedAccount, pageId: z.string().max(80).optional(), fullPage: z.boolean().optional(), ...duration, ...idem }, invoke: singleStep('screenshot', ['pageId', 'fullPage']) },
 ];
+const origins = z.array(z.string().url()).min(1).max(32);
+const actions = {
+  allowedActions: z
+    .array(z.enum(['click', 'key', 'scroll', 'input']))
+    .min(1)
+    .max(4),
+  inputs: z.record(z.string().max(4096)).optional(),
+};
+const stepPoint = { x: z.number().int().nonnegative(), y: z.number().int().nonnegative() };
+const desktopAction = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('click'), ...stepPoint }).strict(),
+  z.object({ action: z.literal('scroll'), ...stepPoint, delta: z.number().int().min(-10).max(10) }).strict(),
+  z
+    .object({
+      action: z.literal('key'),
+      key: z.enum(['Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']),
+    })
+    .strict(),
+  z.object({ action: z.literal('input'), input: identifier }).strict(),
+]);
+const postProfile = (suffix: string) =>
+  rest(
+    'POST',
+    (a) => path(a.profileId, suffix),
+    (a) => bodyWithout(a, 'profileId'),
+  );
+tools.push(
+  {
+    name: 'browser_page_open',
+    description: '打开新标签页，返回任务编号。',
+    scope: 'automate',
+    openWorld: true,
+    schema: { ...profile, url: z.string().url().optional(), ...duration, ...idem },
+    invoke: singleStep('newPage', ['url']),
+  },
+  {
+    name: 'browser_page_close',
+    description: '关闭指定标签页，拒绝关闭最后一个标签页。',
+    scope: 'automate',
+    destructive: true,
+    schema: { ...profile, pageId: identifier, ...duration, ...idem },
+    invoke: singleStep('closePage', ['pageId']),
+  },
+  {
+    name: 'browser_page_switch',
+    description: '聚焦指定标签页。',
+    scope: 'automate',
+    schema: { ...profile, pageId: identifier, ...duration, ...idem },
+    invoke: singleStep('switchPage', ['pageId']),
+  },
+  {
+    name: 'vision_read',
+    description: '在授权来源读取画面，返回任务编号，结果另需 read 及 vision:read。',
+    scope: 'vision:read',
+    schema: {
+      ...profile,
+      origins,
+      prompt: z.string().min(1).max(2000),
+      fields: z.array(z.string()).min(1).max(32),
+      ...duration,
+      ...idem,
+    },
+    invoke: postProfile('/vision/read'),
+  },
+  {
+    name: 'vision_run',
+    additionalScopes: ['vision:read'],
+    description: '由内网模型逐步操作并核对结果。另需 vision:read 及实例视觉输入授权。',
+    scope: 'automate',
+    destructive: true,
+    schema: {
+      ...profile,
+      origins,
+      ...actions,
+      goal: z.string(),
+      acceptance: z.string(),
+      maxSteps: z.number().int().min(1).max(30).optional(),
+      ...duration,
+      ...idem,
+    },
+    invoke: postProfile('/vision/run'),
+  },
+  {
+    name: 'desktop_control_open',
+    additionalScopes: ['desktop:read'],
+    description: '申请限时独占控制，另需 desktop:read。',
+    scope: 'desktop:control',
+    schema: {
+      ...profile,
+      origins,
+      ...actions,
+      durationSeconds: z.number().int().min(10).max(600).optional(),
+      ...idem,
+    },
+    invoke: postProfile('/desktop/control/open'),
+  },
+  {
+    name: 'desktop_observe',
+    description: '使用 controlId 或只读 origins 获取实时 PNG 与一次性画面编号。',
+    scope: 'desktop:read',
+    readonly: true,
+    schema: { ...profile, controlId: identifier.optional(), origins: origins.optional() },
+    invoke: postProfile('/desktop/observe'),
+  },
+  {
+    name: 'desktop_step',
+    additionalScopes: ['desktop:read'],
+    description: '对上一次画面执行一个获准动作。须提供幂等键和 desktop:read 权限。',
+    scope: 'desktop:control',
+    destructive: true,
+    schema: {
+      ...profile,
+      controlId: identifier,
+      frameId: identifier,
+      idempotencyKey: z.string().min(1).max(128),
+      action: desktopAction,
+    },
+    invoke: postProfile('/desktop/step'),
+  },
+  {
+    name: 'desktop_control_close',
+    description: '结束控制会话并释放控制权。',
+    scope: 'desktop:control',
+    schema: { ...profile, controlId: identifier, ...idem },
+    invoke: postProfile('/desktop/control/close'),
+  },
+);
 for (const [prefix, route] of [['cookies', 'cookies'], ['storage_state', 'storage-state']] as const) {
-  tools.push({ name: `${prefix}_export`, description: '提交加密会话导出，只返回任务与 artifact 标识，不返回 Cookie 或状态正文。权限：session:read。', scope: 'session:read', schema: { ...profile, domains: z.array(z.string().min(1).max(253)).max(100).optional(), ...idem }, invoke: rest('POST', a => path(a.profileId, `/${route}/export`), a => bodyWithout(a, 'profileId')) });
-  tools.push({ name: `${prefix}_import`, description: '从授权 artifact 提交会话导入。导入成功不代表登录成功。replace 会清除选定范围。权限：session:write。', scope: 'session:write', destructive: true, schema: { ...profile, artifactId: identifier, mode: z.enum(['merge', 'replace', 'replace_domains']).optional(), domains: z.array(z.string().min(1).max(253)).max(100).optional(), ...idem }, invoke: rest('POST', a => path(a.profileId, `/${route}/import`), a => bodyWithout(a, 'profileId')) });
+  tools.push({ name: `${prefix}_export`, description: '提交加密会话导出，只返回任务与 artifact 标识，不返回 Cookie 或状态正文。权限：session:read。', scope: 'session:read', schema: { ...profile, ...(prefix==='cookies'?{urls:z.array(z.string().url()).max(100).optional()}:{}), domains: z.array(z.string().min(1).max(253)).max(100).optional(), ...idem }, invoke: rest('POST', a => path(a.profileId, `/${route}/export`), a => bodyWithout(a, 'profileId')) });
+  tools.push({ name: `${prefix}_import`, description: '从授权 artifact 提交会话导入。导入成功不代表登录成功。replace 会清除选定范围。权限：session:write。', scope: 'session:write', destructive: true, schema: { ...profile, artifactId: identifier, dryRun:z.boolean().optional(), mode: z.enum(['merge', 'replace', 'replace_domains']).optional(), domains: z.array(z.string().min(1).max(253)).max(100).optional(), ...idem }, invoke: rest('POST', a => path(a.profileId, `/${route}/import`), a => bodyWithout(a, 'profileId')) });
 }
 tools.push(
   { name: 'profiles_backup', description: '提交停机一致性加密备份，包含 profile 与 keyring，返回 jobId。权限：backup。', scope: 'backup', schema: { ...profile, ...idem }, invoke: rest('POST', a => path(a.profileId, '/snapshots'), () => ({})) },
@@ -109,11 +236,31 @@ export function createMcpServer(callApi: ApiCall): McpServer {
     server.registerTool(tool.name, {
       description: tool.description, inputSchema: z.object(tool.schema).strict(), outputSchema: output,
       annotations: { readOnlyHint: tool.readonly ?? false, destructiveHint: tool.destructive ?? false, idempotentHint: tool.idempotent ?? false, openWorldHint: tool.openWorld ?? false },
-      _meta: { 'chrome-fleet/scopes': [tool.scope] },
+      _meta: { 'chrome-fleet/scopes': [tool.scope,...tool.additionalScopes??[]] },
     }, async (args) => {
       try {
         const response = await tool.invoke(args as Input, callApi);
         const result = { ok: true, data: redactMcp(response.data), requestId: response.requestId };
+        if (tool.name === 'desktop_observe') {
+          const frame = z
+            .object({
+              mimeType: z.literal('image/png'),
+              base64: z
+                .string()
+                .max(16 << 20)
+                .startsWith('iVBORw0KGgo'),
+              frameId: z.string(),
+              width: z.number(),
+              height: z.number(),
+              expiresAt: z.string(),
+            })
+            .strict()
+            .parse(response.data);
+          return {
+            content: [{ type: 'image' as const, data: frame.base64, mimeType: frame.mimeType }],
+            structuredContent: result,
+          };
+        }
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
       } catch (error) {
         const failure = error as { code?: unknown; requestId?: unknown };

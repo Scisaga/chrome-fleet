@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "132",
+  "name": "Chrome Fleet",
+  "description": "Connect this managed browser to its local Chrome Fleet agent.",
+  "version": "1.1.1",
+  "incognito": "not_allowed",
+  "permissions": ["nativeMessaging", "cookies", "tabs", "scripting", "webNavigation", "alarms"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "worker.js" }
+}

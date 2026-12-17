@@ -51,43 +51,36 @@ if (process.argv.includes("--serve")) {
     { mode: 0o600 },
   );
   service.google.importFile(catalogPath);
-  const googleIdentities = new Map();
-  const googleNavigations = new Map();
-  const googlePasswordPages = new Set();
   let rejectedRuntimeCalls = 0;
   const rejectRuntime = () => {
     rejectedRuntimeCalls++;
     throw new Error("UI_QA_RUNTIME_DISABLED");
   };
   service.runner.call = async (path) => {
+    if (path === "/images/runtime") return { extension: true };
     if (path === "/network-policy/sync") return { applied: true };
     return rejectRuntime();
   };
-  service.agent = async (profile, path, body) => {
-    if (path === "/accounts/google-login") {
-      assert.deepEqual(body, {}, "固定 Google 导航请求不应包含凭据");
-      googlePasswordPages.delete(profile.id);
-      googleNavigations.set(
-        profile.id,
-        (googleNavigations.get(profile.id) || 0) + 1,
-      );
-      return { opened: true };
-    }
-    if (path === "/accounts/google-autofill") {
-      assert.deepEqual(Object.keys(body).sort(), ["email", "password"]);
-      assert.equal(typeof body.email, "string");
-      assert.equal(typeof body.password, "string");
-      assert.ok(body.email.endsWith("@example.test") && body.password.length > 0);
+  service.agent = async (profile, path) => {
+    if (path === "/health")
       return {
-        stage: googlePasswordPages.has(profile.id) ? "password_filled" : "email_filled",
+        ready: true,
+        browserMode: profile.browserMode,
+        ...(profile.browserMode === "vnc"
+          ? {
+              extension: {
+                ready: true,
+                version: "fixture",
+                cookies: true,
+                tabs: true,
+                vision: true,
+                origins: ["http://*/*", "https://*/*"],
+              },
+            }
+          : {}),
       };
-    }
-    if (path === "/accounts/google-identity")
-      return googleIdentities.get(profile.id) || { status: "needs_login" };
     return rejectRuntime();
   };
-  const googleTimer = setInterval(() => service.google.poll(), 250);
-  googleTimer.unref();
   app.get("/__ui_qa__", async () => ({
     kind: "chrome-fleet-ui-qa",
     workerStarted: false,
@@ -95,49 +88,6 @@ if (process.argv.includes("--serve")) {
     agentIsolated: true,
     rejectedRuntimeCalls,
   }));
-  app.post("/__ui_qa__/google-identity", async (request) => {
-    const principal = auth.authenticate(request);
-    auth.require(principal, "admin");
-    const profile = service.profile(request.body.profileId);
-    assert.ok(
-      [
-        "authenticated",
-        "unknown",
-        "needs_login",
-        "needs_verification",
-      ].includes(request.body.status),
-    );
-    googleIdentities.set(profile.id, {
-      status: request.body.status,
-      identity: request.body.identity,
-    });
-    return { configured: true };
-  });
-  app.get("/__ui_qa__/google-navigation/:profileId", async (request) => {
-    auth.require(auth.authenticate(request), "admin");
-    return { count: googleNavigations.get(request.params.profileId) || 0 };
-  });
-  // Complete only the synthetic takeover; this fixture never contacts a Runner.
-  app.post("/__ui_qa__/complete-takeover", async (request) => {
-    auth.require(auth.authenticate(request), "admin");
-    const job = service.job(request.body.jobId);
-    assert.equal(job.kind, "browser_mode");
-    assert.equal(job.payload.browserMode, "automation");
-    assert.ok(job.payload.googleAccountId);
-    assert.equal(job.status, "queued");
-    const profile = service.profile(job.profileId);
-    profile.browserMode = "automation"; profile.state = "running";
-    profile.lastActivityAt = now(); service.saveProfile(profile);
-    job.status = "succeeded"; job.finishedAt = now(); service.saveJob(job);
-    return { completed: true };
-  });
-  // Simulates the person clicking email Next in the synthetic desktop only.
-  app.post("/__ui_qa__/google-password-page", async (request) => {
-    auth.require(auth.authenticate(request), "admin");
-    const profile = service.profile(request.body.profileId);
-    googlePasswordPages.add(profile.id);
-    return { advanced: true };
-  });
   // 仅在一次性测试服务中建立人工会话元数据，用于验证刷新恢复与结束租约。
   // 同时模拟运行状态以满足真实会话授权校验；不会启动浏览器或证明登录有效。
   app.post("/__ui_qa__/manual-session", async (request) => {
@@ -170,7 +120,6 @@ if (process.argv.includes("--serve")) {
   const close = async () => {
     if (closing) return;
     closing = true;
-    clearInterval(googleTimer);
     await app.close();
     service.close();
     rmSync(root, { recursive: true, force: true });
@@ -515,7 +464,7 @@ async function runUiChecks() {
       .getByRole("heading", { name, exact: true })
       .waitFor();
     await assertRoute(page, `/profiles/${profile.id}/accounts`);
-    await page.locator(".profile-confirmation-summary").getByText("待人工确认登录", { exact: true }).waitFor();
+    await page.locator(".vnc-google-binding-panel").getByText("已绑定，待人工确认", { exact: true }).waitFor();
     assert.equal(
       await page.getByRole("dialog").count(),
       0,
@@ -672,15 +621,32 @@ async function runUiChecks() {
     }
     await page.getByRole("tab", { name: "账号状态" }).click();
     await page
-      .getByText(accountA.email, { exact: true })
+      .getByText(`已绑定账号：${accountA.email}`, { exact: true })
       .first()
       .waitFor();
-    await page.getByRole("button", { name: "绑定期望账号" }).click();
-    await page.getByLabel("站点 / 提供商").fill("example.test");
-    await page.getByLabel("账号别名", { exact: true }).fill("测试站点");
-    await page.getByLabel("期望账号身份", { exact: true }).fill("ui-user");
-    await page.getByRole("button", { name: "绑定账号", exact: true }).click();
-    await page.getByText("测试站点", { exact: true }).waitFor();
+    const site = await context.request.post(baseUrl + "/api/v1/platforms", {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        name: "测试站点",
+        homeUrl: "https://example.test/",
+        loginUrl: "https://example.test/login",
+        accountUrl: "https://example.test/me",
+      },
+    });
+    assert.equal(site.status(), 201);
+    await page.reload();
+    const platforms = page.locator(".platform-links-panel");
+    await platforms.getByRole("button", { name: "登记关联平台" }).click();
+    const linkDialog = page.getByRole("dialog");
+    await linkDialog.getByLabel("关联平台", { exact: true }).selectOption((await site.json()).data.id);
+    await linkDialog.getByRole("checkbox").check();
+    await linkDialog.getByRole("button", { name: "登记关联", exact: true }).click();
+    await platforms.getByText("测试站点", { exact: true }).first().waitFor();
+    await platforms.getByRole("button", { name: "确认已登录", exact: true }).click();
+    await linkDialog.locator('input[name="identity"]').fill("ui-user");
+    await linkDialog.getByRole("checkbox").check();
+    await linkDialog.locator('button[type="submit"]').click();
+    await platforms.getByRole("button", { name: "更新登录确认", exact: true }).waitFor();
     await page.getByRole("tab", { name: "自动化任务", exact: true }).click();
     await assertRoute(page, `/profiles/${profile.id}/tasks`);
     await page.getByRole("button", { name: "提交任务", exact: true }).click();
@@ -749,14 +715,14 @@ async function runUiChecks() {
     );
     assert.ok(fixture.ok());
     await page.reload();
-    await page.locator(".desktop-session-banner").waitFor();
-    await page
-      .locator(".desktop-session-banner")
-      .getByRole("button", { name: "结束人工接管" })
-      .click();
-    await page
-      .locator(".desktop-session-banner")
-      .waitFor({ state: "detached" });
+    const endDesktop = async () => {
+      const menu = page.locator(".desktop-workspace__more");
+      await menu.locator("summary").click();
+      await menu.getByRole("button", { name: "结束人工接管" }).click();
+      await menu.waitFor({ state: "detached" });
+    };
+    await page.locator(".desktop-workspace__tabs button").first().click();
+    await endDesktop();
     const sessions = (
       await (
         await context.request.get(`${baseUrl}/api/v1/manual-sessions`)
@@ -784,256 +750,7 @@ async function runUiChecks() {
       },
     );
     assert.ok(closed.ok());
-    const googleFixture = await context.request.post(
-      `${baseUrl}/__ui_qa__/manual-session`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        data: { profileId: profile.id },
-      },
-    );
-    assert.ok(googleFixture.ok());
-    const googleSessionId = (await googleFixture.json()).sessionId;
-    const card = page.locator(".profile-card").filter({
-      has: page.getByRole("button", { name: renamed, exact: true }),
-    });
-    await openAccounts();
-    assert.equal(await accountRow(accountB).getByRole("button", { name: "Google 登录", exact: true }).count(), 0, "未关联账号应先创建或绑定实例");
-    assert.equal(await accountRow(accountA).getByRole("button", { name: "创建 Chrome 实例", exact: true }).count(), 0, "创建成功后不能为同一账号重复创建");
-    await accountRow(accountA)
-      .getByRole("button", { name: "Google 登录", exact: true })
-      .click();
-    const loginDialog = page.getByRole("dialog");
-    await loginDialog
-      .getByRole("heading", { name: "选择登录实例", exact: true })
-      .waitFor();
-    assert.equal(
-      await loginDialog.locator('input[type="password"]').count(),
-      0,
-      "Google 登录流程不能索要网站密码",
-    );
-    await loginDialog
-      .getByLabel("目标 Chrome 实例")
-      .selectOption(profile.id);
-    const openedGoogle = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/profiles/${profile.id}/google-login`) &&
-        response.request().method() === "POST",
-    );
-    const popupCreated = context.waitForEvent("page");
-    await loginDialog
-      .getByRole("button", { name: "Google 登录", exact: true })
-      .click();
-    const openedGoogleResponse = await openedGoogle;
-    assert.equal(openedGoogleResponse.status(), 201, "合成Google会话应成功打开");
-    const openedSession = (await openedGoogleResponse.json()).data;
-    assert.equal(openedSession.googleLogin.autofill.stage, "email_filled");
-    assert.deepEqual(Object.keys(openedSession.googleLogin.autofill).sort(), ["message", "stage"]);
-    await page.locator(".desktop-session-banner")
-      .getByText("邮箱已填好，请点击下一步", { exact: true }).waitFor();
-    const advanced = await context.request.post(`${baseUrl}/__ui_qa__/google-password-page`, {
-      headers: { Authorization: `Bearer ${token}` },
-      data: { profileId: profile.id },
-    });
-    assert.ok(advanced.ok());
-    await page.locator('.desktop-session-banner [data-autofill-stage="password_filled"]').waitFor();
-    await page.locator(".desktop-session-banner")
-      .getByText("密码已填好，等待你提交", { exact: true }).waitFor();
-    assert.equal(
-      openedSession.id,
-      googleSessionId,
-      "Google 登录应复用已有人工会话与租约",
-    );
-    const desktopPage = await popupCreated;
-    await desktopPage.waitForURL(`${baseUrl}/profiles/${profile.id}/desktop`);
-    await page
-      .locator(".desktop-session-banner .google-login-progress.waiting")
-      .waitFor();
-    await page
-      .getByRole("navigation", { name: "主导航" })
-      .getByRole("button", { name: "浏览器实例", exact: false })
-      .click();
-    await card.waitFor();
-    const pageCount = context.pages().length;
-    await card.locator(".desktop-preview").click();
-    await page.locator('.desktop-workspace iframe:not([hidden])').waitFor();
-    await assertRoute(page, "/profiles");
-    assert.equal(
-      context.pages().length,
-      pageCount,
-      "普通桌面入口仍应复用原窗口",
-    );
-    const ordinaryDesktop = await context.request.get(
-      `${baseUrl}/__ui_qa__/google-navigation/${profile.id}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
-    assert.equal(
-      (await ordinaryDesktop.json()).count,
-      1,
-      "普通桌面入口不能触发 Google 导航",
-    );
-    await page.getByRole("button", { name: "缩回卡片", exact: true }).click();
-    const beforeConfirmationEntry = mutations.length;
-    await card.locator('.card-account-entry[data-confirmation="unconfirmed"]').waitFor();
-    await card.locator(".card-account-entry").click();
-    await assertRoute(page, `/profiles/${profile.id}/accounts`);
-    assert.equal(mutations.length, beforeConfirmationEntry, "查看确认状态不应打开桌面或提交登录请求");
-    assert.equal(await page.getByRole("dialog").count(), 0);
-    await page.locator(".detail-heading .google-login-button").click();
-    await page
-      .getByRole("dialog")
-      .getByLabel("待绑定 Google 账号")
-      .selectOption(accountA.id);
-    const reopenedGoogle = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/profiles/${profile.id}/google-login`) &&
-        response.request().method() === "POST",
-    );
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Google 登录", exact: true })
-      .click();
-    assert.equal(
-      (await (await reopenedGoogle).json()).data.id,
-      googleSessionId,
-    );
-    assert.equal(
-      context.pages().length,
-      pageCount,
-      "重复 Google 登录应复用已有桌面窗口",
-    );
-    const navigation = await context.request.get(
-      `${baseUrl}/__ui_qa__/google-navigation/${profile.id}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
-    assert.equal(
-      (await navigation.json()).count,
-      2,
-      "复用桌面时仍应向同一实例发起固定 Google 导航",
-    );
-    const identity = (email) =>
-      context.request.post(`${baseUrl}/__ui_qa__/google-identity`, {
-        headers: { Authorization: `Bearer ${token}` },
-        data: {
-          profileId: profile.id,
-          status: "authenticated",
-          identity: email,
-        },
-      });
-    assert.ok((await identity(accountA.email)).ok());
-    await page
-      .locator(".desktop-session-banner .google-login-progress.bound")
-      .waitFor({ timeout: 20_000 });
-    const bindings = async () =>
-      (
-        await (
-          await context.request.get(
-            `${baseUrl}/api/v1/profiles/${profile.id}/accounts`,
-          )
-        ).json()
-      ).data.items;
-    assert.ok(
-      (await bindings()).some(
-        (account) =>
-          account.expectedIdentity === accountA.email &&
-          account.authState === "authenticated",
-      ),
-      "后台轮询应在没有点击重新检测时自动识别并绑定",
-    );
-    await openAccounts();
-    await accountFilter.selectOption("bound");
-    await waitForAccountCount(1);
-    await accountRow(accountA).waitFor();
-    await accountRow(accountA)
-      .getByText("已验证登录", { exact: true })
-      .first()
-      .waitFor();
-    await screenshot("accounts-bound.png");
-    assert.equal(await accountRow(accountA).getByRole("button", { name: "创建 Chrome 实例", exact: true }).count(), 0);
-    assert.equal(await accountRow(accountA).getByRole("button", { name: "绑定到现有 Chrome", exact: true }).count(), 0);
-    const duplicateCreatePage = await context.newPage();
-    duplicateCreatePage.on("pageerror", error => pageErrors.push(error.message));
-    await duplicateCreatePage.goto(baseUrl + accountCreatePath);
-    await duplicateCreatePage.getByRole("heading", { name: "该账号已关联 Chrome 实例", exact: true }).waitFor();
-    assert.equal(await duplicateCreatePage.locator(".create-profile-form").count(), 0, "刷新创建链接不得重复创建已关联账号的实例");
-    await duplicateCreatePage.getByRole("button", { name: `查看实例 ${renamed}`, exact: true }).click();
-    await assertRoute(duplicateCreatePage, `/profiles/${profile.id}/accounts`);
-    await duplicateCreatePage.close();
-    await page.bringToFront();
-    await accountFilter.selectOption("unbound");
-    await waitForAccountCount(1);
-    await accountRow(accountB).waitFor();
-    await accountFilter.selectOption("all");
-    await waitForAccountCount(2);
-    await accountRow(accountA)
-      .getByRole("button", { name: `查看实例 ${renamed}`, exact: true })
-      .click();
-    await page.getByRole("heading", { name: renamed, exact: true }).waitFor();
-    await assertRoute(page, `/profiles/${profile.id}/accounts`);
-    await page.getByRole("tab", { name: "账号状态" }).click();
-    await page
-      .locator(".google-account-panel")
-      .getByLabel("待绑定 Google 账号")
-      .selectOption(accountB.id);
-    const mismatchOpen = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/profiles/${profile.id}/google-login`) &&
-        response.request().method() === "POST",
-    );
-    await page
-      .locator(".google-account-panel")
-      .getByRole("button", { name: "Google 登录", exact: true })
-      .click();
-    assert.equal((await (await mismatchOpen).json()).data.id, googleSessionId);
-    await page
-      .locator(".desktop-session-banner .google-login-progress.mismatch")
-      .waitFor({ timeout: 20_000 });
-    assert.ok(
-      !(await bindings()).some(
-        (account) => account.expectedIdentity === accountB.email,
-      ),
-      "身份不一致时不能创建所选账号的绑定",
-    );
-    assert.ok(
-      (await bindings()).some(
-        (account) =>
-          account.expectedIdentity === accountA.email &&
-          account.authState === "authenticated",
-      ),
-      "身份不一致时不能覆盖已有绑定",
-    );
-    assert.ok((await identity(accountB.email)).ok());
-    await page
-      .locator(".desktop-session-banner")
-      .getByRole("button", { name: "重新检测", exact: true })
-      .click();
-    await page
-      .locator(".desktop-session-banner .google-login-progress.bound")
-      .waitFor();
-    assert.ok(
-      (await bindings()).some(
-        (account) =>
-          account.expectedIdentity === accountB.email &&
-          account.authState === "authenticated",
-      ),
-    );
-    await page
-      .locator(".account-row")
-      .filter({ hasText: accountB.email })
-      .waitFor();
-    await screenshot("google-bound.png");
-    const desktopClosed = desktopPage.waitForEvent("close");
-    await page
-      .locator(".desktop-session-banner")
-      .getByRole("button", { name: "结束人工接管", exact: true })
-      .click();
-    await desktopClosed;
-    await page
-      .locator(".desktop-session-banner")
-      .waitFor({ state: "detached" });
-    await page
-      .getByRole("button", { name: "返回全部实例", exact: true })
-      .click();
-    await assertRoute(page, "/profiles");
+    await page.goto(baseUrl+"/profiles");
     const createVncAccount = async (email) => {
       const response = await context.request.post(`${baseUrl}/api/v1/google-accounts`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -1061,37 +778,80 @@ async function runUiChecks() {
     await page.getByRole("tab", { name: "实例设置", exact: true }).click();
     assert.ok(await page.getByRole("button", { name: "测试浏览器出口", exact: true }).isDisabled());
     await page.getByRole("tab", { name: "自动化任务", exact: true }).click();
-    assert.ok(await page.getByRole("button", { name: "提交任务", exact: true }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "提交任务", exact: true }).isEnabled());
+    await page.getByRole("button", { name: "提交任务", exact: true }).click();
+    assert.deepEqual(JSON.parse(await page.getByRole("dialog").locator("textarea").inputValue()), [
+      { action: "pages" },
+    ]);
+    await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
     await page.getByRole("tab", { name: "会话与备份", exact: true }).click();
-    for (const button of await page.getByRole("button", { name: /^(导入|导出)$/ }).all()) assert.ok(await button.isDisabled());
+    const cookies = page.locator(".capability-card").first();
+    const storage = page.locator(".capability-card").last();
+    for (const name of ["导入", "导出"]) {
+      assert.ok(await cookies.getByRole("button", { name, exact: true }).isEnabled());
+      assert.ok(await storage.getByRole("button", { name, exact: true }).isDisabled());
+    }
+    await page.getByRole("button", { name: "实例授权" }).click();
+    const access = page.getByRole("dialog");
+    assert.equal(await access.locator("input[name=sites]").inputValue(), "*");
+    await access.locator("input[name=cookieWrite]").uncheck();
+    await access.getByRole("button", { name: "保存授权" }).click();
+    await access.waitFor({ state: "detached" });
+    assert.ok(await cookies.getByRole("button", { name: "导入", exact: true }).isDisabled());
+    assert.ok(await cookies.getByRole("button", { name: "导出", exact: true }).isEnabled());
     await page.getByRole("button", { name: "创建完整快照", exact: true }).waitFor();
     await page.getByRole("tab", { name: "账号状态", exact: true }).click();
     const bindingPanel = page.locator(".vnc-google-binding-panel");
     await bindingPanel.getByRole("heading", { name: "Google 账号绑定与登录确认", exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "检测登录状态", exact: true }).count(), 0, "VNC应使用目录绑定而非旧检测表单");
+    assert.equal(
+      await page.getByRole("button", { name: "检测登录状态", exact: true }).count(),
+      0,
+      "VNC应使用目录绑定而非旧检测表单",
+    );
     await page.getByRole("button", { name: "返回全部实例", exact: true }).click();
-    const vncCard = page.locator(".profile-card").filter({ has: page.getByRole("button", { name: vncName, exact: true }) });
+    const vncCard = page
+      .locator(".profile-card")
+      .filter({ has: page.getByRole("button", { name: vncName, exact: true }) });
     await vncCard.locator('.card-account-entry[data-confirmation="unconfirmed"]').waitFor();
     assert.equal(await vncCard.getByRole("button", { name: /Google 登录/ }).count(), 0);
-    assert.equal(await vncCard.getByRole("button", { name: /绑定账号/ }).count(), 0, "通过账号创建的 Chrome 已有关联账号");
+    assert.equal(
+      await vncCard.getByRole("button", { name: /绑定账号/ }).count(),
+      0,
+      "通过账号创建的 Chrome 已有关联账号",
+    );
     await vncCard.locator(".card-account-entry").click();
     await assertRoute(page, `/profiles/${vncProfile.id}/accounts`);
-    const vncProfileData = async () => (await (await context.request.get(`${baseUrl}/api/v1/profiles/${vncProfile.id}`)).json()).data;
+    const vncProfileData = async () =>
+      (await (await context.request.get(`${baseUrl}/api/v1/profiles/${vncProfile.id}`)).json()).data;
     const noVncSessions = async () => {
-      const sessions = (await (await context.request.get(`${baseUrl}/api/v1/manual-sessions?profileId=${vncProfile.id}`)).json()).data.items;
+      const sessions = (
+        await (
+          await context.request.get(`${baseUrl}/api/v1/manual-sessions?profileId=${vncProfile.id}`)
+        ).json()
+      ).data.items;
       assert.equal(sessions.length, 0, "保存绑定与人工确认均不应创建桌面会话");
     };
     const metadataMutationsStart = mutations.length;
     await bindingPanel.getByRole("button", { name: "换绑账号", exact: true }).click();
-    assert.ok(await bindingPanel.locator(`option[value="${accountA.id}"]`).evaluate(option => option.disabled), "其他实例的账号不可选");
+    assert.ok(
+      await bindingPanel.locator(`option[value="${accountA.id}"]`).evaluate((option) => option.disabled),
+      "其他实例的账号不可选",
+    );
     await bindingPanel.getByLabel("待绑定 Google 账号", { exact: false }).selectOption(vncAccountA.id);
-    assert.ok(await bindingPanel.getByRole("button", { name: "保存换绑", exact: true }).isDisabled(), "当前关联账号不应重复保存");
+    assert.ok(
+      await bindingPanel.getByRole("button", { name: "保存换绑", exact: true }).isDisabled(),
+      "当前关联账号不应重复保存",
+    );
     await bindingPanel.getByText(`已绑定账号：${vncAccountA.email}`, { exact: true }).waitFor();
     await bindingPanel.getByText("已绑定，待人工确认", { exact: true }).waitFor();
     await noVncSessions();
     assert.equal((await vncProfileData()).state, "stopped", "保存metadata不应启动Chrome");
     await bindingPanel.getByLabel("待绑定 Google 账号", { exact: false }).selectOption(vncAccountB.id);
-    const rebound = page.waitForResponse((response) => response.url().endsWith(`/profiles/${vncProfile.id}/google-binding`) && response.request().method() === "PUT");
+    const rebound = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/profiles/${vncProfile.id}/google-binding`) &&
+        response.request().method() === "PUT",
+    );
     await bindingPanel.getByRole("button", { name: "保存换绑", exact: true }).click();
     const reboundResponse = await rebound;
     assert.equal(reboundResponse.status(), 200);
@@ -1106,79 +866,116 @@ async function runUiChecks() {
     await vncDialog.getByRole("button", { name: "打开VNC登录", exact: true }).waitFor();
     assert.equal(await vncDialog.locator("select").count(), 0);
     await vncDialog.getByText(vncAccountB.email, { exact: true }).waitFor();
-    const vncSession = await context.request.post(`${baseUrl}/__ui_qa__/manual-session`, { headers: { Authorization: `Bearer ${token}` }, data: { profileId: vncProfile.id } });
+    const vncSession = await context.request.post(`${baseUrl}/__ui_qa__/manual-session`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { profileId: vncProfile.id },
+    });
     assert.ok(vncSession.ok());
-    const vncOpened = page.waitForResponse((response) => response.url().endsWith(`/profiles/${vncProfile.id}/google-login`) && response.request().method() === "POST");
-    const vncPopupCreated = context.waitForEvent("page");
+    const vncOpened = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/profiles/${vncProfile.id}/google-login`) &&
+        response.request().method() === "POST",
+    );
     await vncDialog.getByRole("button", { name: "打开VNC登录", exact: true }).click();
     const vncOpenResponse = await vncOpened;
     assert.equal(vncOpenResponse.status(), 201);
     const vncState = (await vncOpenResponse.json()).data.googleLogin;
-    assert.equal(vncState.browserMode, "vnc"); assert.equal(vncState.expectedEmail, vncAccountB.email);
+    assert.equal(vncState.browserMode, "vnc");
+    assert.equal(vncState.expectedEmail, vncAccountB.email);
     assert.equal(vncState.autofill, undefined);
-    const vncPopup = await vncPopupCreated;
-    await vncPopup.waitForURL(`${baseUrl}/profiles/${vncProfile.id}/desktop`);
-    const vncProgress = page.locator(".desktop-session-banner .google-login-progress");
+    const vncProgress = page.locator(".desktop-workspace__login .google-login-progress");
     await vncProgress.getByText(`已绑定账号：${vncAccountB.email}`, { exact: true }).waitFor();
-    const vncNavigation = await context.request.get(`${baseUrl}/__ui_qa__/google-navigation/${vncProfile.id}`, { headers: { Authorization: `Bearer ${token}` } });
-    assert.equal((await vncNavigation.json()).count, 0);
-    const confirmResponse = page.waitForResponse((response) => response.url().endsWith(`/profiles/${vncProfile.id}/google-login/confirm`) && response.request().method() === "POST");
-    const popupClosed = vncPopup.waitForEvent("close");
+    assert.equal(await vncProgress.locator("input").count(), 0);
+    assert.equal((await vncProfileData()).browserMode, "vnc");
+    const confirmResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/profiles/${vncProfile.id}/google-login/confirm`) &&
+        response.request().method() === "POST",
+    );
     await vncProgress.getByRole("button", { name: "确认已登录", exact: true }).click();
-    const confirmedResponse = await confirmResponse; assert.equal(confirmedResponse.status(), 200);
+    const confirmedResponse = await confirmResponse;
+    assert.equal(confirmedResponse.status(), 200);
     const confirmed = (await confirmedResponse.json()).data;
-    assert.ok(confirmed.takeoverJobId); assert.ok(confirmed.lastConfirmedAt);
-    await popupClosed; await noVncSessions();
-    const completeTakeover = async (jobId) => {
-      const result = await context.request.post(`${baseUrl}/__ui_qa__/complete-takeover`, { headers: { Authorization: `Bearer ${token}` }, data: { jobId } });
-      assert.ok(result.ok());
-    };
-    await completeTakeover(confirmed.takeoverJobId);
-    await page.getByText("已启用自动化接管，空闲自动关闭将按实例设置生效。", { exact: true }).waitFor();
-    assert.equal((await vncProfileData()).browserMode, "automation");
+    assert.equal(confirmed.takeoverJobId, undefined);
+    assert.ok(confirmed.lastConfirmedAt);
+    assert.equal((await vncProfileData()).browserMode, "vnc");
+    assert.equal(
+      (
+        await (
+          await context.request.get(`${baseUrl}/api/v1/manual-sessions?profileId=${vncProfile.id}`)
+        ).json()
+      ).data.items.length,
+      1,
+    );
+    await page.locator(".desktop-workspace__tabs button").first().click();
+    await endDesktop();
+    await noVncSessions();
     await page.goto(`${baseUrl}/profiles/${vncProfile.id}/tasks`);
     await page.getByRole("button", { name: "提交任务", exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "提交任务", exact: true }).isEnabled());
     await page.reload();
     assert.equal((await vncProfileData()).googleBinding.lastConfirmedAt, confirmed.lastConfirmedAt);
-    await screenshot("vnc-automation-takeover.png");
+    await screenshot("vnc-confirmed.png");
 
     await page.goto(`${baseUrl}/profiles`);
     await vncCard.locator('.card-account-entry[data-confirmation="confirmed"]').waitFor();
     const beforeConfirmedEntry = mutations.length;
     await vncCard.locator(".card-account-entry").click();
     await assertRoute(page, `/profiles/${vncProfile.id}/accounts`);
-    const confirmationRecord = page.locator(".profile-confirmation-summary");
+    const confirmationRecord = bindingPanel;
     await confirmationRecord.getByText("已人工确认登录", { exact: true }).waitFor();
-    await confirmationRecord.getByText("人工确认时间", { exact: true }).waitFor();
+    await confirmationRecord.getByText(/^人工确认时间/).waitFor();
     assert.equal(mutations.length, beforeConfirmedEntry, "已确认卡片只应查看持久确认记录");
 
-    // Directory confirmation also starts takeover without any desktop session.
-    const secondCreated = await context.request.post(`${baseUrl}/api/v1/profiles`, { headers: { Authorization: `Bearer ${token}` }, data: { name: `${vncName} directory`, vncPassword: "fixture1" } });
+    // Directory confirmation preserves the mode without starting a desktop.
+    const secondCreated = await context.request.post(`${baseUrl}/api/v1/profiles`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { name: `${vncName} directory`, vncPassword: "fixture1" },
+    });
     const secondVnc = (await secondCreated.json()).data;
-    const secondBound = await context.request.put(`${baseUrl}/api/v1/profiles/${secondVnc.id}/google-binding`, { headers: { Authorization: `Bearer ${token}` }, data: { accountId: vncAccountA.id } });
+    const secondBound = await context.request.put(
+      `${baseUrl}/api/v1/profiles/${secondVnc.id}/google-binding`,
+      { headers: { Authorization: `Bearer ${token}` }, data: { accountId: vncAccountA.id } },
+    );
     assert.ok(secondBound.ok());
     await openAccounts();
-    const manualBinding = accountRow(vncAccountA).locator(".account-manager-binding").filter({ has: page.getByText(secondVnc.name, { exact: true }) });
-    const directoryConfirmed = page.waitForResponse((response) => response.url().endsWith(`/profiles/${secondVnc.id}/google-login/confirm`) && response.request().method() === "POST");
-    await accountRow(vncAccountA).locator(".account-manager-actions").getByRole("button", { name: "确认已登录", exact: true }).click();
-    const directoryResponse = await directoryConfirmed; assert.equal(directoryResponse.status(), 200);
-    const directoryState = (await directoryResponse.json()).data; assert.ok(directoryState.takeoverJobId);
-    await completeTakeover(directoryState.takeoverJobId);
-    await page.getByText("已启用自动化接管，空闲自动关闭将按实例设置生效。", { exact: true }).waitFor();
-    const secondVisible = (await (await context.request.get(`${baseUrl}/api/v1/profiles/${secondVnc.id}`)).json()).data;
-    assert.equal(secondVisible.browserMode, "automation");
-    const secondSessions = (await (await context.request.get(`${baseUrl}/api/v1/manual-sessions?profileId=${secondVnc.id}`)).json()).data.items;
+    const directoryConfirmed = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/profiles/${secondVnc.id}/google-login/confirm`) &&
+        response.request().method() === "POST",
+    );
+    await accountRow(vncAccountA)
+      .locator(".account-manager-actions")
+      .getByRole("button", { name: "确认已登录", exact: true })
+      .click();
+    const directoryResponse = await directoryConfirmed;
+    assert.equal(directoryResponse.status(), 200);
+    const directoryState = (await directoryResponse.json()).data;
+    assert.equal(directoryState.takeoverJobId, undefined);
+    assert.ok(directoryState.lastConfirmedAt);
+    const secondVisible = (
+      await (await context.request.get(`${baseUrl}/api/v1/profiles/${secondVnc.id}`)).json()
+    ).data;
+    assert.equal(secondVisible.browserMode, "vnc");
+    const secondSessions = (
+      await (await context.request.get(`${baseUrl}/api/v1/manual-sessions?profileId=${secondVnc.id}`)).json()
+    ).data.items;
     assert.equal(secondSessions.length, 0);
-    assert.ok(mutations.slice(metadataMutationsStart).some(entry => entry.path.endsWith("/google-login/confirm")));
+    assert.ok(
+      mutations.slice(metadataMutationsStart).some((entry) => entry.path.endsWith("/google-login/confirm")),
+    );
     await page.goto(`${baseUrl}/profiles/${vncProfile.id}/settings`);
     const modePanel = page.locator(".browser-mode-settings");
-    await modePanel.getByLabel("浏览器模式", { exact: false }).selectOption("vnc");
-    const modeQueued = page.waitForResponse((response) => response.url().endsWith(`/profiles/${vncProfile.id}/browser-mode`) && response.request().method() === "PUT");
-    await modePanel.getByRole("button", { name: "切换为 VNC 模式", exact: true }).click();
+    await modePanel.getByLabel("浏览器模式", { exact: false }).selectOption("automation");
+    const modeQueued = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/profiles/${vncProfile.id}/browser-mode`) &&
+        response.request().method() === "PUT",
+    );
+    await modePanel.getByRole("button", { name: "切换为自动化模式", exact: true }).click();
     const modeResponse = await modeQueued;
     assert.equal(modeResponse.status(), 202);
-    assert.deepEqual(modeResponse.request().postDataJSON(), { browserMode: "vnc" });
+    assert.deepEqual(modeResponse.request().postDataJSON(), { browserMode: "automation" });
     assert.ok((await modeResponse.json()).data.jobId);
     await page.goto(`${baseUrl}/profiles`);
     await page.getByRole("heading", { name: /^浏览器实例/ }).waitFor();
@@ -1198,8 +995,8 @@ async function runUiChecks() {
     await page.getByRole("heading", { name: /^浏览器实例/ }).waitFor();
     await assertReadableLayout(page, "390px profiles");
     await screenshot("mobile.png");
-    // This shortcut is intentionally visible only at max-width:470px.
-    await page.getByRole("button", { name: `查看 ${renamed} 的任务`, exact: true }).click();
+    await page.getByRole("button", {name:renamed,exact:true}).click();
+    await page.getByRole("tab", {name:"自动化任务",exact:true}).click();
     await assertRoute(page, `/profiles/${profile.id}/tasks`);
     await page.getByRole("tab", { name: "自动化任务", exact: true }).waitFor();
     await page.getByRole("button", { name: "返回全部实例", exact: true }).click();
@@ -1247,10 +1044,7 @@ async function runUiChecks() {
       postKeys.length,
       "不同 POST 应使用不同幂等键",
     );
-    console.log(
-      "通过：绑定与换绑、固定账号VNC登录、确认后释放桌面并显示自动化接管结果、网页任务启用、确认时间持久化、目录无桌面接管；默认VNC/模式切换、路由与390px布局、密码和自动化兼容流程均通过。接管完成由隔离夹具模拟，未调用真实Runner。",
-    );
-    console.log(`页面错误 0；失败 API 请求 0。截图：${artifactDir}`);
+    console.log("通过普通 Chrome、手动确认、会话授权、桌面租约与任务页面检查。");
   } catch (error) {
     console.error(
       String(error?.stack || error).replaceAll(token, "[REDACTED]"),

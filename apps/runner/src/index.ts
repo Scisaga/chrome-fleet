@@ -1,3 +1,4 @@
+import { validateExtension } from './runtime-validation.js';
 import Fastify from 'fastify';
 import { readFile, writeFile, lstat, realpath, stat, mkdir, chmod, chown, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -34,6 +35,13 @@ async function inspect(id:string,timeout=120000){
   return info;
 }
 async function exists(id:string,timeout=120000){try{return await inspect(id,timeout);}catch(e){if(e instanceof RunnerError&&e.code==='DOCKER_NOT_FOUND')return undefined;throw e;}}
+function supportsExtension(info: any) {
+  const labels = info.Config.Labels;
+  return (
+    labels['chrome-fleet.extension'] === '1' &&
+    ['google', 'google-chrome'].includes(labels['chrome-fleet.chrome.distribution'])
+  );
+}
 async function validateImage(image:string){
   Image.parse(image);
   const info=await docker.call('GET',`/images/${enc(image)}/json`);
@@ -155,7 +163,7 @@ export async function startRunner(){
       try{await networkPolicy.ensureProfile(id,body.config);await networkPolicy.refresh();}catch(error){await docker.call('POST',`/containers/${enc(id)}/stop?t=10`).catch(()=>undefined);await networkPolicy.refresh().catch(()=>undefined);throw error;}
       const agentToken=(await readFile(resolve(profilePath(dataRoot,id,'secrets'),'agent-token'),'utf8')).trim();
       const health=await ready(id,agentToken);
-      return{...runtime(await inspect(id)),chromeVersion:health.chromeVersion,playwrightVersion:health.playwrightVersion,keyring:health.keyring};
+      return{...runtime(await inspect(id)),chromeVersion:health.chromeVersion,backend:health.backend,playwrightVersion:health.playwrightVersion,keyring:health.keyring};
     });
   });
   app.post('/profiles/:id/stop',async req=>{const id=ProfileId.parse((req.params as any).id);const body=z.object({force:z.boolean().default(false)}).strict().parse(req.body??{});return withLock(id,async()=>{
@@ -179,6 +187,11 @@ export async function startRunner(){
     return{profileId:id,status:'stopped'};
   });});
   app.delete('/profiles/:id/container',async req=>{const id=ProfileId.parse((req.params as any).id);return withLock(id,async()=>{const current=await exists(id);if(current?.State.Running)throw new RunnerError('PROFILE_RUNNING','先正常停止实例再移除容器',409);if(current)await docker.call('DELETE',`/containers/${enc(id)}?v=false`);try{const network=await docker.call('GET',`/networks/${enc(`cf_egress_${id.slice(3)}`)}`);if(network.Labels?.['chrome-fleet.profile']===id)await docker.call('DELETE',`/networks/${enc(network.Id)}`);}catch(e){if(!(e instanceof RunnerError)||e.code!=='DOCKER_NOT_FOUND')throw e;}await networkPolicy.refresh();return{removed:true,dataRetained:true};});});
+  app.post('/images/runtime', async (req) => {
+    const { image } = z.object({ image: Image }).strict().parse(req.body);
+    const info = await validateImage(image);
+    return { extension: supportsExtension(info) };
+  });
   app.post('/images/prepare',async req=>{
     const body=z.object({version:z.string().regex(/^\d+\.\d+\.\d+\.\d+$/),distribution:z.enum(['google','cft','google-chrome','chrome-for-testing'])}).strict().parse(req.body);
     const distribution=['google','google-chrome'].includes(body.distribution)?'google':'cft';
@@ -208,9 +221,40 @@ export async function startRunner(){
         await internal('POST',`/profiles/${id}/start`,start);await agent('/fence',{token:1});
         const first=await agent('/self-test',{fencingToken:1,mode:'write',proof});
         await internal('POST',`/profiles/${id}/stop`,{});await internal('DELETE',`/profiles/${id}/container`);
-        await internal('POST',`/profiles/${id}/start`,start);await agent('/fence',{token:2});
-        const rebuilt=await agent('/self-test',{fencingToken:2,mode:'read',proof});
-        return{image:body.image,imageDigest:info.Id,valid:true,compatible:true,chromeVersion:rebuilt.chromeVersion,playwrightVersion:rebuilt.playwrightVersion,checks:{...first.checks,keyringKeyStable:rebuilt.checks.keyringKeyStable,containerRecreation:true,keyringPersistence:true},validatedAt:new Date().toISOString()};
+        const extension = supportsExtension(info);
+        let token = 1;
+        if (extension)
+          for (let i = 0; i < 2; i++) {
+            await internal('POST', `/profiles/${id}/start`, {
+              ...start,
+              config: { ...start.config, browserMode: 'vnc' },
+            });
+            await agent('/fence', { token: ++token });
+            await validateExtension(agent, proof, token);
+            await internal('POST', `/profiles/${id}/stop`, {});
+            await internal('DELETE', `/profiles/${id}/container`);
+          }
+        await internal('POST', `/profiles/${id}/start`, start);
+        await agent('/fence', { token: ++token });
+        const rebuilt = await agent('/self-test', { fencingToken: token, mode: 'read', proof });
+        return {
+          image: body.image,
+          imageDigest: info.Id,
+          valid: true,
+          compatible: true,
+          chromeVersion: rebuilt.chromeVersion,
+          playwrightVersion: rebuilt.playwrightVersion,
+          backend: rebuilt.backend,
+          checks: {
+            ...first.checks,
+            extension,
+            extensionRecreation: extension,
+            keyringKeyStable: rebuilt.checks.keyringKeyStable,
+            containerRecreation: true,
+            keyringPersistence: true,
+          },
+          validatedAt: new Date().toISOString(),
+        };
       }finally{
         await internal('POST',`/profiles/${id}/stop`,{}).catch(()=>undefined);
         await internal('DELETE',`/profiles/${id}/container`).catch(()=>undefined);

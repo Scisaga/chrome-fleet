@@ -10,7 +10,7 @@ export interface JobDensity {
 }
 
 const kindNames: Record<string, string> = {
-  automation: "浏览器自动化", start: "启动实例", stop: "关闭实例", restart: "重启实例",
+  vision_read: "识别画面", vision_run: "视觉任务", automation: "浏览器自动化", start: "启动实例", stop: "关闭实例", restart: "重启实例",
   archive: "归档实例", browser_mode: "切换浏览器模式", proxy_test: "代理出口测试",
   accounts_check: "历史账号检测（已移除）", cookies_export: "导出 Cookies", cookies_import: "导入 Cookies",
   "storage-state_export": "导出站点状态", "storage-state_import": "导入站点状态",
@@ -21,7 +21,7 @@ const colors = ["#7764d8", "#46a99a", "#e4a24d", "#508bd5", "#c779a5", "#6479b4"
 export const jobKind = (value = "automation") => Object.hasOwn(kindNames, value) ? kindNames[value] : value;
 export function jobColor(kind: string) {
   const index = Object.keys(kindNames).indexOf(kind);
-  if (index >= 0) return colors[index];
+  if (index >= 0) return colors[index % colors.length];
   let hash = 0;
   for (const character of kind) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   return `hsl(${hash % 360} 48% 54%)`;

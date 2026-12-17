@@ -36,7 +36,7 @@ test('manual Agent preview is authenticated, reports capability and does not acq
   let running = true;
   const token = 'synthetic-preview-token-with-at-least-32-characters';
   const agent = createManualAgent({ authToken: token, browser: { get running() { return running; }, version: 'synthetic', ready: async () => true, close: async () => { running = false; } },
-    proxyVersion: 0, playwrightVersion: 'synthetic', keyringHealth: async () => ({}), desktopReady: async () => true, closeProxy: async () => {}, preview: capture });
+    proxyVersion: 0, keyringHealth: async () => ({}), desktopReady: async () => true, closeProxy: async () => {}, preview: capture });
   const headers = { authorization: `Bearer ${token}` };
   try {
     assert.equal((await agent.app.inject({ method: 'GET', url: '/desktop/preview' })).statusCode, 401);

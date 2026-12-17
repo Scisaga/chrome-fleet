@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { normalizeOrigin, parseAllowedOrigins } from "./origin-policy.js";
 export interface Config {
+  llm?: ModelConfig;
   root: string;
   keyFile: string;
   bootstrapTokenFile: string;
@@ -22,6 +23,7 @@ export function loadConfig(env = process.env): Config {
     throw new Error("拒绝启动：NODE_TLS_REJECT_UNAUTHORIZED=0 会关闭 TLS 校验");
   const root = resolve(env.FLEET_DATA_ROOT || "/var/lib/chrome-fleet");
   const c = {
+    llm: modelConfig(env),
     root,
     keyFile: env.FLEET_MASTER_KEY_FILE || `${root}/secrets/master.key`,
     bootstrapTokenFile:
@@ -52,4 +54,53 @@ export function loadConfig(env = process.env): Config {
   if (new URL(c.publicUrl).protocol === "https:" && !c.secureCookie)
     throw new Error("HTTPS 部署须设置 FLEET_COOKIE_SECURE=true");
   return c;
+}
+
+export interface ModelConfig {
+  url: string;
+  model: string;
+  headers: Record<string, string>;
+  timeoutMs: number;
+  numCtx: number;
+}
+export function modelConfig(env: NodeJS.ProcessEnv): ModelConfig | undefined {
+  if (!env.LLM_URL) return;
+  try {
+    const url = new URL(env.LLM_URL);
+    const headers = JSON.parse(env.LLM_HEADERS_JSON || "{}");
+    const seconds = Number(env.LLM_TIMEOUT_SECONDS || 600),
+      numCtx = Number(env.LLM_OLLAMA_NUM_CTX || 8192);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !Number.isInteger(seconds) ||
+      seconds < 1 ||
+      seconds > 600 ||
+      !Number.isInteger(numCtx) ||
+      numCtx < 512 ||
+      numCtx > 1048576 ||
+      !headers ||
+      Array.isArray(headers) ||
+      typeof headers !== "object" ||
+      Object.entries(headers).some(
+        ([k, v]) =>
+          typeof v !== "string" ||
+          /^(host|connection|content-length|transfer-encoding|content-type)$/i.test(k),
+      )
+    )
+      throw new Error();
+    if (env.LLM_API_KEY) headers.authorization = "Bearer " + env.LLM_API_KEY;
+    return {
+      url: url.href.replace(/\/$/, "").replace(/\/api(?:\/generate)?$/, ""),
+      headers: Object.fromEntries(new Headers(headers)),
+      model: env.LLM_MODEL || "qwen4:latest",
+      timeoutMs: seconds * 1000,
+      numCtx,
+    };
+  } catch {
+    throw new Error("视觉模型配置无效，请检查服务地址、请求头、超时和上下文大小");
+  }
 }

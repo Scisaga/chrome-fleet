@@ -1,6 +1,6 @@
 # 架构与边界
 
-Chrome Fleet 面向 Linux x86_64 单机、单管理员、3–10 个持久浏览器。默认 Google Chrome Stable，新增实例以普通 Chrome 独立进程提供 VNC 桌面，不连接 Playwright/CDP；自动化兼容模式才使用 Playwright。两种模式使用每实例专用完整用户目录和 sandbox。没有共享浏览器进程或匿名 context 池。
+Chrome Fleet 面向 Linux x86_64 单机、单管理员、3–10 个持久浏览器。默认 Google Chrome Stable，新增实例以普通 Chrome 独立进程提供 VNC 桌面，签名扩展通过 Native Messaging 连接实例 Agent。自动化兼容模式使用 Chrome 私有 CDP 管道。生产运行环境已移除 Playwright 和 Puppeteer。两种模式使用每实例专用完整用户目录和 sandbox。没有共享浏览器进程或匿名 context 池。
 
 REST、中文 React 界面和官方 MCP SDK 的 stdio / Streamable HTTP 最终使用同一控制服务、SQLite WAL 队列、权限检查和带 fencing token 的实例租约。stdio 是 API 客户端，不打开数据库。HTTP MCP 明确使用仍维护的 SDK v1 与 2025-11-25 协议；提供本机及显式允许的受信任 LAN/WireGuard Bearer 模式。公网 OAuth MCP 资源服务器尚未提供，不能直接把该入口暴露到公网。
 
@@ -13,7 +13,12 @@ flowchart LR
   Control --> Runner[受限 Runner]
   Runner --> Docker[Docker Engine]
   Control --> Agent[每实例 Browser Agent]
-  Agent --> Chrome[独立 Google Chrome]
+  Agent -->|自动化模式私有管道| Chrome[独立 Google Chrome]
+  Agent <-->|本机套接字| Host[Native Messaging 宿主]
+  Host <--> Extension[签名 MV3 扩展]
+  Extension --> Chrome
+  Control <-->|受限视觉任务| Model[内网 Ollama]
+  Agent -->|授权观察与键鼠操作| X11[实例 X11]
   UI --> Gateway[认证 noVNC 网关]
   Gateway --> Chrome
   Chrome --> State[(用户目录 / keyring / 下载)]
@@ -21,9 +26,15 @@ flowchart LR
 
 ## 固定技术版本
 
-实际安装锁文件为准：Node.js 24.22.0 LTS、Playwright 1.64.1、Google Chrome 155.0.8059.79、MCP SDK 1.32.1、Fastify 5.12.7、React 19.2.0。依赖使用 npm workspaces，提交 package-lock.json。升级镜像记录实际版本与本机 Docker image ID（内容寻址 sha256）；该 ID 不声称是远端仓库签名。
+实际安装锁文件为准：Node.js 24.22.0 LTS、Playwright 1.64.1（仅开发与测试）、Google Chrome 155.0.8059.79、MCP SDK 1.32.1、Fastify 5.12.7、React 19.2.0。依赖使用 npm workspaces，提交 package-lock.json。升级镜像记录实际版本与本机 Docker image ID（内容寻址 sha256）；该 ID 不声称是远端仓库签名。
 
 核对来源：[Node LTS](https://nodejs.org/en/about/previous-releases)、[Playwright 持久上下文](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)、[当前状态恢复 API](https://playwright.dev/docs/api/class-browsercontext#browser-context-set-storage-state)、[MCP v1 SDK](https://ts.sdk.modelcontextprotocol.io/server)、[Linux 密码存储](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/linux/password_storage.md)。
+
+## 能力与租约
+
+[浏览器运行方式与视觉任务](browser-runtime.md)列出每项操作的后端和授权。扩展包由镜像离线验签。实例内宿主限定扩展 ID，Agent 校验握手、协议版本、实例、任务、租约和消息大小。自动化兼容后端只开放预定义步骤，没有通用 CDP、脚本执行或调试端口。网络请求仍通过实例中继和宿主隔离策略。
+
+管理页、SDK 与 MCP 复用控制服务。普通任务使用持久化队列，人工、内网模型和外部控制使用同一实例租约。外部观察的 PNG 与控制上下文只在内存中使用，控制服务重启会释放旧控制权。视觉结果独立加密保存，读取需再次授权。Cookie 传输独立于模型。
 
 ## 存储与互斥
 
@@ -37,7 +48,7 @@ flowchart LR
 
 管理界面使用浏览器 History 路由，一级页面为 `/profiles`、`/accounts`、`/jobs`、`/updates` 和 `/guide`。界面仅通过账号创建实例，创建页使用 `/profiles/new?from=accounts&account=<accountId>`，固定关联所选账号，取消后返回账号管理；无有效账号 ID 的旧链接转到 `/accounts`。实例页使用 `/profiles/<profileId>/{overview,settings,accounts,tasks,sessions,updates}`，任务详情通过 `?job=<jobId>` 表示。刷新、直达和浏览器前进/后退通过相同路由恢复所选页面；页面 URL 不携带密码或平台令牌，资源访问仍由 API 校验权限。
 
-左侧MCP菜单单独使用 `/integrations/mcp`，展示与服务端35个实际工具对照的六类目录、所需权限及模式限制，并提供当前origin下HTTP地址复制。`/mcp`保留给Streamable HTTP协议，管理页面不会向协议端点发送请求，也不读取或回填平台令牌。
+左侧MCP菜单单独使用 `/integrations/mcp`，展示与服务端 43 个实际工具对照的七类目录、所需权限及模式限制，并提供当前origin下HTTP地址复制。`/mcp`保留给Streamable HTTP协议，管理页面不会向协议端点发送请求，也不读取或回填平台令牌。
 
 实例卡片底栏左侧使用本地平台图标，依据 `googleBinding.confirmationState` 和各关联平台的 `confirmationState` 标记待确认项。点击图标组进入账号状态页，查看确认记录与时间。浏览器模式与自动化检测结果不作为人工确认依据。底栏右侧仅显示代理协议、主机及端口，未启用代理时显示“直连”，配置待生效时显示时钟图标。
 

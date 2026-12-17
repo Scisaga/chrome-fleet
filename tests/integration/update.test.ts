@@ -155,3 +155,58 @@ test('running and deferred upgrades preserve account records without any login d
     assert.deepEqual(f.service.db.list('accounts'), before);
   } finally { await f.close(); }
 });
+
+for (const providesExtension of [false, true])
+  test(
+    'VNC update is explicit and verifies the target extension after startup (' + providesExtension + ')',
+    async () => {
+      const f = await fixture();
+      try {
+        const profile = (
+          await f.request('POST', '/api/v1/profiles', { name: 'VNC migration fixture', browserMode: 'vnc' })
+        ).json().data;
+        const p = f.service.profile(profile.id);
+        p.image = oldImage;
+        f.service.saveProfile(p);
+        f.service.db.set('versions', candidateId, {
+          ...candidate(f),
+          validation: { checks: { extension: true, extensionRecreation: true } },
+        });
+        const automatic = await f.service.applyUpdate({ versionId: candidateId });
+        assert.equal(automatic.profiles[0].phase, 'deferred');
+        const run = await f.service.applyUpdate({ versionId: candidateId, profileIds: [p.id] });
+        assert.equal(run.profiles[0].phase, 'pending');
+        assert.equal(f.service.profile(p.id).state, 'stopped');
+        const call = f.service.agent.bind(f.service);
+        f.service.agent = async (...args) => {
+          const health = await call(...args);
+          if (args[1] === '/health' && providesExtension && args[0].image === newImage)
+            health.extension = { ready: true, tabs: true, cookies: true, vision: true };
+          return health;
+        };
+        const owner = 'fixture-vnc-upgrade',
+          token = f.service.db.acquire(p.id, owner)!;
+        try {
+          const start = f.service.ensureStart(p.id, true, token);
+          if (providesExtension) {
+            const upgraded = await start;
+            assert.equal(upgraded.runtimeImage, true);
+            assert.equal(upgraded.image, newImage);
+            assert.equal(upgraded.browserMode, 'vnc');
+          } else {
+            await assert.rejects(start, { code: 'EXTENSION_UNAVAILABLE' });
+            assert.equal(f.service.profile(p.id).image, oldImage);
+            assert.equal(f.service.profile(p.id).runtimeImage, false);
+            assert.equal(f.service.profile(p.id).state, 'stopped');
+          }
+          const final = f.service.db.get<any>('updates', run.id);
+          assert.equal(final.profiles[0].phase, providesExtension ? 'succeeded' : 'rolled_back');
+          assert.ok(final.profiles[0].snapshotId);
+        } finally {
+          f.service.db.release(p.id, owner, token);
+        }
+      } finally {
+        await f.close();
+      }
+    },
+  );

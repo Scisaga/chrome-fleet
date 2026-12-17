@@ -25,6 +25,9 @@ Web 任务中心与实例任务页默认展示包含今天的过去 7 个自然�
 | `automate` | 浏览器任务、人工接管与登录确认 |
 | `session:read` | Cookies 和站点状态导出 |
 | `session:write` | 会话文件上传与导入 |
+| `vision:read` | 提交内网识别任务并读取视觉结果 |
+| `desktop:read` | 读取授权网站的实时画面 |
+| `desktop:control` | 申请和关闭外部控制，提交单步操作 |
 | `backup` | 完整快照备份及恢复 |
 | `update` | 版本检查、更新策略及升级回滚 |
 | `admin` | 平台管理；仅授予受信任管理员 |
@@ -162,8 +165,13 @@ VNC 和自动化模式均支持登记与人工确认，无需启动浏览器、�
 | `POST /jobs`, `GET /jobs`, `GET /jobs/{jobId}` | 提交/分页/查询任务 |
 | `POST /jobs/{jobId}/cancel`, `/resume` | 取消/验证完成后恢复 |
 | `GET /jobs/{jobId}/events` | 经过授权的 REST SSE 任务事件，与 MCP 传输独立 |
+| `PUT /profiles/{id}/runtime-access` | 管理员更新实例扩展、视觉及外部控制授权 |
+| `POST /vision/test` | 管理员用合成图测试内网模型 |
+| `POST /profiles/{id}/vision/read`, `/run` | 提交视觉识别或逐步操作任务 |
+| `POST /profiles/{id}/desktop/control/open`, `/close` | 限时独占控制与释放 |
+| `POST /profiles/{id}/desktop/observe`, `/step` | 实时观察及绑定单次画面的操作 |
 | `POST /profiles/{id}/cookies/export`, `/import` | Cookie 专用文件传输 |
-| `POST /profiles/{id}/storage-state/export`, `/import` | Playwright 站点状态传输 |
+| `POST /profiles/{id}/storage-state/export`, `/import` | 兼容旧文件的站点状态传输 |
 | `POST/GET /profiles/{id}/snapshots` | 创建一致性快照/读取备份列表 |
 | `POST /profiles/{id}/restore` | `{snapshotId}` 恢复停止的实例 |
 | `POST /artifacts`, `GET /artifacts/{artifactId}` | 受保护上传/元数据读取 |
@@ -192,7 +200,9 @@ noVNC 自动认证使用桌面网关内部的 `POST /profiles/{id}/desktop/crede
 
 运行策略 `idleTimeoutMinutes:0` 禁用空闲关闭。`manual` 或 `autoWakePaused:true` 的停止实例不被后台任务拉起；用户可显式启动，或申请人工桌面时传 `explicitStart:true`。停止保留 profile/keyring/账号绑定。
 
-Cookies 导出接受 `{domains?}`；导入接受 `{artifactId,mode?,domains?}`，`mode` 支持 `merge/replace/replace_domains`。站点状态与完整目录快照恢复范围分别记录，Cookie 写入成功不代表账号已经登录。Playwright storageState 仅包含当前 context 已知的站点 origin；容器重建后应先实际访问要导出的站点，再导出 localStorage/IndexedDB。`domains` 只做筛选，不会自动发现或访问磁盘上的全部站点；完整目录快照保留整个用户目录及 keyring。完整快照恢复要求停止实例，覆盖本地状态并恢复匹配镜像；不能让旧 Chrome 直接打开新版迁移后的目录。
+Cookies 导出接受 `{domains?,urls?}`，同时传入时取交集。导入接受 `{artifactId,mode?,domains?,dryRun?}`，`mode` 支持 `merge/replace/replace_domains`。站点状态与完整目录快照恢复范围分别记录，Cookie 写入成功不代表账号已经登录。站点状态仅包含本次浏览器运行已知的来源；容器重建后应先实际访问要导出的站点，再导出 localStorage/IndexedDB。`domains` 只做筛选，不会自动发现或访问磁盘上的全部站点；完整目录快照保留整个用户目录及 keyring。完整快照恢复要求停止实例，覆盖本地状态并恢复匹配镜像；不能让旧 Chrome 直接打开新版迁移后的目录。
+
+具体请求字段、权限、任务及错误语义见[浏览器运行方式与视觉任务](browser-runtime.md)。查询视觉结果的 `GET /jobs/{jobId}` 需要 `read`、`vision:read` 和实例权限。视觉任务取消或恢复还需要 `automate`。下载 Cookie、站点状态和导入文件时需要 `read`、`session:read` 及对应实例权限。文件过期返回 `410 ARTIFACT_EXPIRED`。
 
 ## TypeScript SDK
 
@@ -245,7 +255,7 @@ MCP 客户端连接示例见 [mcp.md](mcp.md)。本地可控站点与 API/MCP �
 
 新建实例 `browserMode` 默认为 `vnc`，旧记录缺少字段时为 `automation`。`PUT /api/v1/profiles/{id}/browser-mode` 接收 `{browserMode:"vnc"|"automation"}`，要求 `manage/automate` 和实例权限，返回202队列任务。仅本人持有的人工会话可以在切换时关闭，不接管其他主体。任务正常停机、加密快照、同镜像/原目录/keyring重启；失败不强制关闭或自动回滚。普通PATCH不能修改模式。
 
-VNC 模式停用页面任务、代理页面出口测试及 Cookies/storage-state 导入导出，返回 `409 VNC_MODE_UNSUPPORTED`；Agent同样拒绝。原有完整快照、恢复、VNC自动认证和文本剪贴板仍可用，依赖自动化兼容验证的镜像更新延后，空闲关闭暂停。
+新版 VNC 通过签名扩展处理 Cookie 和标签页，视觉任务另行授权。旧镜像保持原有限制。定位器、网页截图、站点状态及浏览器出口测试仍需要自动化模式。VNC 的完整快照、恢复、远程桌面及剪贴板继续可用。通过扩展验证的镜像可显式按实例更新。
 
 - `GET /api/v1/google-accounts`：管理员读取目录邮箱、备用邮箱和关联实例，不返回密码或秘密引用。
 - `POST /api/v1/google-accounts`：管理员提交 `{email,password,recoveryEmail?}` 新增目录账号，返回201与不含密码的账号元数据。邮箱规范化为小写并去除首尾空白；密码1至4096字符且原样保存；辅助邮箱可省略或为空。同邮箱返回 `409 DUPLICATE_ACCOUNT`，不覆盖原密码。支持 `Idempotency-Key`。

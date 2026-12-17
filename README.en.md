@@ -12,7 +12,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript 5.9" /></a>
   <a href="apps/web/package.json"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 19" /></a>
   <br />
-  <a href="apps/browser-agent/package.json"><img src="https://img.shields.io/badge/Playwright-1.64-2EAD33?style=flat-square" alt="Playwright 1.64" /></a>
+  <a href="docs/browser-runtime.md"><img src="https://img.shields.io/badge/Chrome-MV3%20%2B%20CDP-2EAD33?style=flat-square" alt="Chrome MV3 + CDP" /></a>
   <a href="compose.yaml"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker Compose" /></a>
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-Streamable_HTTP-8B5CF6?style=flat-square&amp;logo=modelcontextprotocol&amp;logoColor=white" alt="MCP Streamable HTTP" /></a>
   <a href="#install-the-chrome-fleet-skill"><img src="https://img.shields.io/badge/Skill-Codex_%7C_Claude_Code-7160D3?style=flat-square" alt="Skill: Codex / Claude Code" /></a>
@@ -175,7 +175,7 @@ MCP is built into the management service. With Streamable HTTP, connect directly
 
 MCP requires a token on both localhost and the LAN. If you signed in with the initial admin token, you can reveal and copy it on the **MCP** page. If your client accepts request headers, set `Authorization: Bearer <platform-access-token>`.
 
-The **MCP** page in the dashboard sidebar lets you copy the server URL and search **34 tools across 6 categories**, with descriptions and required permissions.
+The **MCP** page in the dashboard sidebar lets you copy the server URL and search **43 tools across 7 categories**, with descriptions and required permissions.
 
 [![MCP integration: server URL, authentication information and tool directory](docs/images/screenshots/en/mcp-integration.png)](docs/images/screenshots/en/mcp-integration.png)
 
@@ -192,7 +192,7 @@ The corresponding tool flow is:
 3. Use single-step tools such as `browser_navigate`, `browser_click`, `browser_fill` and `browser_extract`, or submit multiple steps with `jobs_submit`.
 4. Query progress and results with `jobs_get`, using the returned `jobId`.
 
-Web automation requires the target instance to be in **automation mode**. Tools keep using that instance's user directory and website sessions. If a human session is active, finish the manual work and end the takeover before continuing automation.
+Regular Chrome (VNC) supports tab management and automatic cookie transfers through the signed extension. Cookie access covers all sites by default and requires session permissions. Local vision and external desktop control require separate grants. Locators, page screenshots and site storage transfers require **automation mode**. See the [runtime guide](docs/browser-runtime.md). Tools keep using that instance's user directory and website sessions. If a human session is active, finish the manual work and end the takeover before continuing automation.
 
 ### Simple example: open a page and extract its heading
 
@@ -296,8 +296,8 @@ Chrome Fleet is designed for self-hosting on a single Linux machine. The dashboa
 | --- | --- | --- |
 | Dashboard | React 19 · Vite 7 · TypeScript 5.9 | Accounts, instances, remote desktops and tasks |
 | Control service | Node.js 24 LTS · Fastify 5 | Authentication, instance authorization, task orchestration and update scheduling |
-| AI integration | MCP SDK 1.32 · Streamable HTTP / stdio | 34 tools using the same REST permissions and queue |
-| Browser and desktop | Chrome · Playwright 1.64 · noVNC | Manual desktops in regular Chrome and switching to automation mode |
+| AI integration | MCP SDK 1.32 · Streamable HTTP / stdio | 43 tools using the same REST permissions and queue |
+| Browser and desktop | Chrome · MV3 · CDP · noVNC | Manual desktops in regular Chrome and switching to automation mode |
 | Persistence | SQLite WAL · AES-256-GCM | Task state, account directory, encrypted credentials and backups |
 | Runtime and isolation | Docker Compose · Linux x86_64 | Instance lifecycle, separate user directories and network rules |
 

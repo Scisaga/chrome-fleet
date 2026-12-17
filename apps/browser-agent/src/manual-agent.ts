@@ -8,13 +8,17 @@ import { NativeBrowser } from './native-browser.js';
 import { X11Clipboard, validClipboardText } from './x11-clipboard.js';
 import { installDesktopPreview, type X11Preview } from './desktop-preview.js';
 
+import { installDesktopRuntime } from './desktop-runtime.js';
+import { Extension } from './extension.js';
+import { installNativeRuntime } from './native-runtime.js';
+
 const exec=promisify(execFile);
 const TokenBody=z.object({fencingToken:z.number().int().positive()});
 interface ManualAgentOptions {
   authToken:string;
+  runtime?:{ext:Extension;ownsWindow:(id:number)=>Promise<boolean>;guardUrl:(url:string)=>Promise<void>};
   browser:Pick<NativeBrowser,'running'|'version'|'ready'|'close'>;
   proxyVersion:number;
-  playwrightVersion:string;
   keyringHealth:()=>Promise<unknown>;
   desktopReady:()=>Promise<boolean>;
   closeProxy:()=>Promise<void>;
@@ -23,9 +27,9 @@ interface ManualAgentOptions {
   preview?:X11Preview;
 }
 
-/** VNC mode intentionally has no BrowserContext, Page, CDP or DOM capability. */
+/** Ordinary Chrome only exposes the fixed extension operations and guarded X11 input. */
 export function createManualAgent(options:ManualAgentOptions) {
-  const app=Fastify({logger:false,bodyLimit:1024*1024});
+  const app=Fastify({logger:false,bodyLimit:32*1024*1024});
   const gate=new FenceGate();
   const clipboard=options.clipboard??new X11Clipboard();
   let stopped=false,proxyClosed=false;
@@ -41,7 +45,7 @@ export function createManualAgent(options:ManualAgentOptions) {
   app.setErrorHandler((error,_req,reply)=>{
     const known=error instanceof AgentError,validation=error instanceof z.ZodError;
     return reply.code(known?error.statusCode:validation?400:500).send({
-      code:known?error.code:validation?'VALIDATION_ERROR':'BROWSER_OPERATION_FAILED',
+      details:known?error.details:undefined,code:known?error.code:validation?'VALIDATION_ERROR':'BROWSER_OPERATION_FAILED',
       message:known?error.message:validation?'请求参数不符合接口约定':'人工浏览器操作失败，请检查实例状态',
     });
   });
@@ -50,8 +54,9 @@ export function createManualAgent(options:ManualAgentOptions) {
     const healthy=!stopped&&options.browser.running,desktopReady=await options.desktopReady();
     let windowReady=false;
     if(healthy)try{windowReady=await options.browser.ready();}catch{}
-    return{browserMode:'vnc',automationAvailable:false,healthy,ready:healthy&&windowReady&&desktopReady,desktopReady,
-      chromeVersion:options.browser.version,playwrightVersion:options.playwrightVersion,keyring:await options.keyringHealth(),
+    const extension=await options.runtime?.ext.health(gate);
+    return{extension,browserMode:'vnc',automationAvailable:false,healthy,ready:healthy&&windowReady&&desktopReady,desktopReady,
+      chromeVersion:options.browser.version,backend:"native",keyring:await options.keyringHealth(),
       sandboxEnabled:true,headless:false,proxyVersion:options.proxyVersion,fencingToken:gate.token,busy:gate.busy,
       pages:0,activeDownloads:null,downloadTrackingAvailable:false,desktopPreviewAvailable:previewAvailable()};
   });
@@ -76,8 +81,13 @@ export function createManualAgent(options:ManualAgentOptions) {
     });
   });
   app.post('/shutdown',async req=>{const body=TokenBody.strict().parse(req.body);return gate.run(body.fencingToken,async()=>{await closeBrowser();return{stopped:true};});});
-  const unsupported=async()=>{throw new AgentError('VNC_MODE_UNSUPPORTED','此实例使用纯 VNC 浏览器；仅支持人工桌面和剪贴板，浏览器自动化功能不可用',409);};
-  for(const path of ['/execute','/cancel','/self-test','/cookies/export','/cookies/import','/storage-state/export','/storage-state/import','/proxy/test'])app.post(path,unsupported);
+  const unsupported=async()=>{throw new AgentError('VNC_MODE_UNSUPPORTED','此操作在当前普通 Chrome 镜像或浏览器模式下不可用',409);};
+  if(options.runtime){
+    installNativeRuntime(app,gate,options.runtime.ext,options.runtime.guardUrl);
+    installDesktopRuntime(app,gate,options.runtime.ext,options.runtime.ownsWindow);
+  }
+  else for(const path of ['/execute','/cancel','/cookies/export','/cookies/import'])app.post(path,unsupported);
+  for(const path of ['/self-test','/storage-state/export','/storage-state/import','/proxy/test'])app.post(path,unsupported);
   for(const path of ['/accounts/google-identity','/accounts/google-login','/accounts/google-autofill','/accounts/check','/accounts/open-login'])
     app.post(path,async()=>{throw new AgentError('ACCOUNT_CHECK_REMOVED','账号自动访问及检测已移除，请在桌面登录后人工确认',410);});
   // Reject future automation paths too, rather than silently falling through.

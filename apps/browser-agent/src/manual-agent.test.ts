@@ -8,7 +8,7 @@ const headers={authorization:`Bearer ${authToken}`};
 function fixture(){
   let closes=0,proxyCloses=0;
   const browser={running:true,version:'155.0.8059.79',ready:async()=>true,close:async()=>{closes++;browser.running=false;}};
-  const agent=createManualAgent({authToken,browser,proxyVersion:3,playwrightVersion:'1.64.1',keyringHealth:async()=>({backend:'gnome-libsecret',available:true,unlocked:true,probeVerified:true}),desktopReady:async()=>true,closeProxy:async()=>{proxyCloses++;},reloadVnc:async()=>{}});
+  const agent=createManualAgent({authToken,browser,proxyVersion:3,keyringHealth:async()=>({backend:'gnome-libsecret',available:true,unlocked:true,probeVerified:true}),desktopReady:async()=>true,closeProxy:async()=>{proxyCloses++;},reloadVnc:async()=>{}});
   return{...agent,browser,closes:()=>closes,proxyCloses:()=>proxyCloses};
 }
 test('VNC health explicitly reports unavailable automation and rejects all browser inspection or mutation routes',async()=>{
@@ -47,7 +47,7 @@ test('fence revocation drains clipboard transfer without closing the manual brow
   let release!:()=>void,started!:()=>void;
   const transferring=new Promise<void>(done=>{started=done;}),blocked=new Promise<void>(done=>{release=done;});
   let closed=false;
-  const agent=createManualAgent({authToken,browser:{running:true,version:'155.0.8059.79',ready:async()=>true,close:async()=>{closed=true;}},proxyVersion:0,playwrightVersion:'1.64.1',keyringHealth:async()=>({}),desktopReady:async()=>true,closeProxy:async()=>{},
+  const agent=createManualAgent({authToken,browser:{running:true,version:'155.0.8059.79',ready:async()=>true,close:async()=>{closed=true;}},proxyVersion:0,keyringHealth:async()=>({}),desktopReady:async()=>true,closeProxy:async()=>{},
     clipboard:{read:async assertLease=>{assertLease();started();await blocked;assertLease();return{text:'must not be returned after revocation'};},write:async(_text,assertLease)=>{assertLease();return{written:true};}}});
   try{
     await agent.app.inject({method:'POST',url:'/fence',headers,payload:{token:1}});

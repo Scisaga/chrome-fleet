@@ -1,6 +1,6 @@
 # 浏览器容器与 Runner 约定
 
-浏览器镜像固定 Node.js 24.22.0、Playwright 1.64.1 和所选官方 Chrome 版本，默认有界面。UID/GID 为 1000:1000，`/state/chrome` 是唯一持久化上下文，`/state/keyrings` 由实例私有 D-Bus/gnome-keyring 管理，`/state/downloads` 保存下载工作文件。Chrome 使用 `chromiumSandbox: true` 和 `--password-store=gnome-libsecret`；启动前检查 Secret Service 解锁与读写探针，兼容测试进一步检查 Chrome 实际加密密钥和停止重建后的 HttpOnly Cookie。
+浏览器镜像固定 Node.js 24.22.0 和所选官方 Chrome 版本，默认有界面。UID/GID 为 1000:1000，`/state/chrome` 是唯一持久化上下文，`/state/keyrings` 由实例私有 D-Bus/gnome-keyring 管理，`/state/downloads` 保存下载工作文件。Chrome 保持沙箱启用并使用 `--password-store=gnome-libsecret`；启动前检查 Secret Service 解锁与读写探针，兼容测试进一步检查 Chrome 实际加密密钥和停止重建后的 HttpOnly Cookie。
 
 构建普通 Google Chrome：
 
@@ -47,9 +47,11 @@ Runner 拒绝陈旧的完整清单 revision、实例代理版本以及已移除�
 
 Agent 8092 的所有端点要求实例 Bearer 凭据。浏览器操作先 `/fence {token}`，再携带 `fencingToken`，同一实例串行运行；令牌升级立刻拒绝旧令牌，并等旧有界操作结束才批准接管。超时或失联发生于可能有副作用的步骤时返回 `outcome_unknown`，不自动重放。上传只接受控制面授权 artifact 注入的 base64，不接受宿主文件路径，不提供任意 JS/eval。
 
-Cookies 文档格式为 `{format:"chrome-fleet.cookies",version:1,cookies:[...]}`，保留 HttpOnly、会话 expires=-1、partitionKey 及所锁 Playwright 的 `_crHasCrossSiteAncestor` 分区属性；未知字段和无效属性直接拒绝。replace 和 replace_domains 都必须显式指定 domains，仅替换所选域。导入逐项返回结果，失败时另行报告 rollbackSucceeded 和 outcomeUnknown，不把回滚尝试当作恢复保证。导入结果的账号状态始终为 unknown，需要另行验证身份。
+Cookies 文档格式为 `{format:"chrome-fleet.cookies",version:1,cookies:[...]}`，保留 HttpOnly、会话 expires=-1、partitionKey 及历史文件的 `_crHasCrossSiteAncestor` 分区属性；未知字段和无效属性直接拒绝。replace 和 replace_domains 都必须显式指定 domains，仅替换所选域。导入逐项返回结果，失败时另行报告 rollbackSucceeded 和 outcomeUnknown，不把回滚尝试当作恢复保证。导入结果的账号状态始终为 unknown，需要另行验证身份。
 
-storageState 导出明确覆盖 cookies/localStorage/IndexedDB，不包含 sessionStorage、cache、service workers、OPFS、真实账号 passkey。Playwright 1.64.1 的 `setStorageState` 可作用于既有持久化 context；运行实例若已有 OPFS 或虚拟 passkey，本实现拒绝导入，避免该 API 清空超出范围的数据。merge 按 localStorage 键合并，冲突 IndexedDB 数据库需要显式选择按域替换。完整目录与 keyring 快照是完整恢复机制。
+storageState 导出明确覆盖 cookies/localStorage/IndexedDB，不包含 sessionStorage、cache、service workers、OPFS、真实账号 passkey。自动化兼容模式使用私有 CDP 管道和固定隔离脚本。检测到 OPFS 或无法无损处理的值时会拒绝导入。merge 按 localStorage 键合并，冲突 IndexedDB 数据库需要显式选择按域替换。完整目录与 keyring 快照是完整恢复机制。
+
+带扩展标记的 Google Chrome 镜像还需在两次独立 VNC 启动中通过扩展握手、普通与分区 Cookie 读写和越权拒绝。签名密钥及发布步骤见[部署说明](../../docs/operations.md#浏览器运行组件发布)。
 
 Runner `/images/validate` 创建无真实账号的临时 profile，检查 Chrome、sandbox、实际 libsecret 密钥、HttpOnly Cookie、localStorage、IndexedDB 和 storageState 往返，正常停止并删除容器后以原状态重建再读回数据，结束后清理临时实例。仅此验证通过的镜像才可用于项目自动更新。真实 Google 登录与 2FA 仍需用户人工验收，不能由此本地验证替代。
 

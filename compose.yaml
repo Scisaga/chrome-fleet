@@ -24,6 +24,12 @@ services:
       RUNNER_TOKEN_FILE: /run/secrets/runner-token
       RUNNER_URL: http://runner:8091
       FLEET_BROWSER_IMAGE: "${FLEET_BROWSER_IMAGE:-chrome-fleet/browser:google-${CHROME_VERSION:-155.0.8059.79}}"
+      LLM_URL: "${LLM_URL:-}"
+      LLM_MODEL: "${LLM_MODEL:-qwen4:latest}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_HEADERS_JSON: "${LLM_HEADERS_JSON:-}"
+      LLM_TIMEOUT_SECONDS: "${LLM_TIMEOUT_SECONDS:-600}"
+      LLM_OLLAMA_NUM_CTX: "${LLM_OLLAMA_NUM_CTX:-8192}"
       FLEET_WEB_ROOT: /app/apps/web/dist
       FLEET_MAX_CONCURRENCY: "${FLEET_MAX_CONCURRENCY:-3}"
     volumes:
@@ -72,7 +78,16 @@ services:
       - "${FLEET_DATA_ROOT:-/var/lib/chrome-fleet}:${FLEET_DATA_ROOT:-/var/lib/chrome-fleet}"
       - "${FLEET_DATA_ROOT:-/var/lib/chrome-fleet}/secrets/runner-token:/run/secrets/runner-token:ro"
       - /run/chrome-fleet:/run/chrome-fleet:ro
-      - .:/build-context:ro
+      # Keep the controller .env and local extension signing key out of Runner's build context.
+      - ./apps:/build-context/apps:ro
+      - ./packages:/build-context/packages:ro
+      - ./docker/browser:/build-context/docker/browser:ro
+      - ./scripts/verify-production.mjs:/build-context/scripts/verify-production.mjs:ro
+      - ./package.json:/build-context/package.json:ro
+      - ./package-lock.json:/build-context/package-lock.json:ro
+      - ./.dockerignore:/build-context/.dockerignore:ro
+      - ./LICENSE:/build-context/LICENSE:ro
+      - ./NOTICE:/build-context/NOTICE:ro
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]

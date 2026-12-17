@@ -155,3 +155,35 @@ sudo systemctl enable chrome-fleet-firewall.service chrome-fleet.service
 ## 已清理实例与归档列表
 
 归档保留用户目录和可恢复数据，适合暂时不用的真实实例；彻底清理会删除目标容器、目录及对应导出/快照。已清理的 `purgedAt` 记录只用于审计，不进入普通列表、归档列表或计数。不要根据历史列表条目推断仍有同名容器占磁盘。2026年10月17日显示的15项是此前QA清理记录，并非15个仍运行的浏览器；其数据已释放，唯一QA秘密残留另经精确归属和外部引用检查后删除。
+
+## 浏览器运行组件发布
+
+新版普通 Chrome 使用 Chrome Fleet 自带的签名扩展。当前扩展 ID 为 `fhfikcgmdlldpidfbnopiaflokcmemae`。镜像构建时从固定源码、公开密钥及签名复原并核验 CRX3，生成 Linux 外部扩展和 Native Messaging 配置。构建和安装均无需提供私钥。浏览器容器不接收内网模型配置。
+
+发布前按以下顺序验证。
+
+1. 在本机 `.env` 保存模型参数。初始化脚本创建该文件时使用 `0600` 权限。已有文件请先确认部署用户拥有该文件，再执行 `chmod 600 .env`。未配置 `LLM_URL` 时只停用内网视觉任务。不要将真实服务地址或凭据写入示例配置。配置说明见[运行指南](browser-runtime.md#内网模型与外部控制)。
+2. 使用 Node.js 24，执行 `npm ci`、`npm run build`、`npm run check`、`npm test`、`node apps/browser-extension/package.mjs verify` 和 `docker compose config --quiet`。生产镜像构建时会检查实际安装目录，发现 Playwright、Puppeteer 或对应 core 包即失败。
+3. 按[镜像构建说明](../docker/browser/README.md)构建候选镜像，保存当前已验证镜像的不可变 ID。先以空白实例完成自检。Google Chrome 镜像需通过两次独立 VNC 启动的扩展读写、站点拒绝与普通及分区 Cookie 核对。兼容模式还会验证 Chrome 沙箱、密钥环、IndexedDB 和持久化。
+4. 确认在途任务、下载和人工桌面已结束，保留旧镜像与升级前快照。部署新 Runner 和控制服务后，在实例的「浏览器更新」中明确选择目标。全量自动更新跳过 VNC，旧 VNC 镜像继续提供人工桌面。已停止实例在下次启动应用待更新镜像。新版运行后检查 `health.extension.ready`、实际版本、能力及代理版本。
+5. 有问题时可在「会话与备份 → 实例授权」收紧站点范围、关闭写入、标签页或视觉授权。对未知结果先核实，不要自动重放。确认要放弃升级后的会话变更后，再执行配对快照和镜像回退。不要让旧版 Chrome 直接打开已迁移的真实用户目录。
+
+### 扩展版本与签名
+
+仅修改扩展源码时需要重新签名。递增 `apps/browser-extension/src/manifest.json` 中的版本，使用同一发布私钥执行 `node apps/browser-extension/package.mjs sign secrets/browser-extension.pem`，提交源码和 `apps/browser-extension/release.json`。使用 `node apps/browser-extension/package.mjs verify` 核验。将私钥以 0600 权限保存在版本库外的安全备份中，禁止放进构建上下文和镜像。更换密钥会改变扩展身份，需另行迁移。镜像中旧扩展的握手会被拒绝，待 Chrome 完成升级并重新连接后恢复能力。
+
+### 隔离验收
+
+[浏览器回归测试](../tests/e2e/browser-runtime.ts)在本机启动一次性控制服务与断网容器，使用测试目录和合成数据。要求 Linux Docker 主机有权限为临时目录设置 UID 1000，测试用普通 Chrome 可通过 `FLEET_QA_CHROME` 指定。用下面的命令对照旧、新镜像。示例使用已在本机保留的旧版 Chrome 159 镜像。测试用标签仅供 Docker 隔离运行，生产 Runner 仍使用获准版本或 digest。
+
+```sh
+export FLEET_LEGACY_IMAGE=chrome-fleet/browser:google-159.0.8154.107
+export FLEET_TEST_IMAGE=chrome-fleet/browser:runtime-validation
+docker build -f docker/browser/Dockerfile.runtime --build-arg BROWSER_BASE="$FLEET_LEGACY_IMAGE" -t "$FLEET_TEST_IMAGE" .
+npm run test:runtime
+```
+
+- 验证旧 SDK 时用 `FLEET_LEGACY_SDK` 指向旧工作树中的 `packages/sdk/src/index.ts`。本次迁移使用提交 `86eb610` 作为基线。
+- 验证扩展升级时将 `FLEET_EXTENSION_UPGRADE_IMAGE` 设为含同一密钥签名的较早版本扩展的浏览器镜像。测试保留用户目录并验证扩展 ID 一致且版本已经变化。未设置时验证同一镜像的容器重建。
+- 设 `FLEET_TEST_PROXY=1` 并提供 OpenSSL 和 certutil，测试临时信任库、HTTP/HTTPS、直连和代理认证。测试域名仅在无外部网络的容器内指向临时服务。
+- 用 `npm run probe:vision` 单独验证内网视觉。设 `FLEET_TEST_OLLAMA=1` 并运行 `node --env-file=.env --import tsx tests/e2e/browser-runtime.ts` 可加入合成表单闭环验收。只由测试控制服务发送合成画面。

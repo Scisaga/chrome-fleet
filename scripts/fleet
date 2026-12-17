@@ -29,7 +29,14 @@ def init():
    with os.fdopen(fd,'wb') as f:f.write(content)
  env=repo/'.env'
  if not env.exists():
-  env.write_text((repo/'.env.example').read_text().replace('/var/lib/chrome-fleet',str(root)));env.chmod(0o644)
+  template=(repo/'.env.example').read_text().replace('/var/lib/chrome-fleet',str(root))
+  fd=os.open(env,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+  with os.fdopen(fd,'w') as output:
+   output.write(template)
+   output.flush()
+   # docker compose runs as the user who invoked sudo in the quick start.
+   if 'SUDO_UID' in os.environ and 'SUDO_GID' in os.environ:
+    os.fchown(output.fileno(),int(os.environ['SUDO_UID']),int(os.environ['SUDO_GID']))
  print(f'初始化完成。平台令牌位于 {root}/secrets/admin-token；主密钥须另行离线保管。未输出秘密。')
 def doctor():
  failures=[]

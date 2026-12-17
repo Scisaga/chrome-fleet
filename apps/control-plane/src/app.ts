@@ -1,3 +1,4 @@
+import { probeModel } from "./ollama.js";
 import { accountView } from "./account-confirmation.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
@@ -19,7 +20,8 @@ import {
   ProxySchema,
   JobSchema,
   StepSchema,
-  RuntimeSchema,
+  VisionReadSchema, VisionRunSchema, DesktopOpenSchema, DesktopCloseSchema, DesktopObserveSchema, DesktopStepSchema,
+  RuntimeSchema, RuntimeAccessSchema, SessionImportSchema, CookieExportSchema, SessionExportSchema,
   Scopes,
   type Scope,
   type Profile,
@@ -404,8 +406,27 @@ export async function createApp(
     },
     201,
   );
-  route("GET", "/profiles/:id", "read", ({ pid }) => {
-    const p = service.profile(pid);
+  route("PUT", "/profiles/:id/runtime-access", "admin", ({ pid, body }) => {
+    const profile = service.profile(pid, false);
+    const policy = RuntimeAccessSchema.parse({
+      ...profile.runtimeAccess,
+      ...z.record(z.string(), z.unknown()).parse(body),
+    });
+    if (service.db.lease(pid)?.expires_at > Date.now())
+      throw new FleetError("PROFILE_BUSY", "请先结束控制或任务再修改授权", 409);
+    profile.runtimeAccess = policy;
+    return service.publicProfile(service.saveProfile(profile));
+  });
+  route("GET", "/profiles/:id", "read", async ({ pid }) => {
+    const stored = service.profile(pid);
+    const p = await service
+      .refreshRuntime(stored)
+      .catch(() => ({
+        ...stored,
+        health: stored.health?.extension
+          ? { ...stored.health, extension: { ...stored.health.extension, ready: false } }
+          : stored.health,
+      }));
     return { ...service.publicProfile(p), proxy: service.proxyView(p) };
   });
   route("PATCH", "/profiles/:id", "manage", ({ pid, body }) => {
@@ -883,6 +904,47 @@ export async function createApp(
     },
     201,
   );
+  route("POST", "/vision/test", "admin", () => probeModel(config.llm), 200, { cacheResponse: false });
+  route(
+    "POST",
+    "/profiles/:id/vision/read",
+    "vision:read",
+    ({ pid, body, p }) => queued("vision_read", pid, VisionReadSchema.parse(body), p),
+    202,
+  );
+  route(
+    "POST",
+    "/profiles/:id/vision/run",
+    "automate",
+    ({ pid, body, p }) => {
+      auth.require(p, "vision:read", pid);
+      return queued("vision_run", pid, VisionRunSchema.parse(body), p);
+    },
+    202,
+  );
+  route(
+    "POST",
+    "/profiles/:id/desktop/control/open",
+    "desktop:control",
+    ({ pid, body, p }) => service.vision.open(pid, p.id, DesktopOpenSchema.parse(body)),
+    201,
+  );
+  route(
+    "POST",
+    "/profiles/:id/desktop/observe",
+    "desktop:read",
+    ({ pid, body, p }) => service.vision.observe(pid, p.id, DesktopObserveSchema.parse(body)),
+    200,
+    { cacheResponse: false },
+  );
+  route("POST", "/profiles/:id/desktop/step", "desktop:control", ({ pid, body, p, req }) => {
+    if (!req.headers["idempotency-key"] && !body.idempotencyKey)
+      throw new FleetError("IDEMPOTENCY_REQUIRED", "提交桌面动作必须使用幂等键");
+    return service.vision.step(pid, p.id, DesktopStepSchema.parse(body));
+  });
+  route("POST", "/profiles/:id/desktop/control/close", "desktop:control", ({ pid, body, p }) =>
+    service.vision.close(pid, p.id, DesktopCloseSchema.parse(body).controlId),
+  );
   route("GET", "/jobs", "read", ({ p, query }) => {
     const { jobs, ...page } = jobPage(service.db, p, query);
     return { ...page, items: jobs.map(publicJob) };
@@ -891,6 +953,10 @@ export async function createApp(
   route("GET", "/jobs/:jobId", "read", ({ params, p }) => {
     const j = service.job(params.jobId);
     auth.require(p, "read", j.profileId === "system" ? undefined : j.profileId);
+    if (j.visionResultRef && j.status === "succeeded") {
+      auth.require(p, "vision:read", j.profileId);
+      return { ...publicJob(j), result: service.vault.get(j.visionResultRef) };
+    }
     return publicJob(j);
   });
   for (const action of ["cancel", "resume"])
@@ -901,17 +967,26 @@ export async function createApp(
       async ({ params, p }) => {
         const j = service.job(params.jobId);
         auth.require(p, "automate", j.profileId);
+        if(j.kind.startsWith("vision_")) auth.require(p,"vision:read",j.profileId);
         if (action === "cancel") {
           j.cancelRequested = true;
           if (["queued", "waiting_for_human"].includes(j.status))
             j.status = "cancelled";
-          if (j.status === "running" && j.profileId !== "system")
+          if(j.status==="running" && j.kind.startsWith("vision_")){
+            service.saveJob(j);
+            service.vision.cancel(j.profileId);
+            return publicJob(j);
+          }
+          if (j.status === "running" && j.profileId !== "system") {
+            service.saveJob(j);
             await service.agent(
               service.profile(j.profileId),
               "/cancel",
               {},
               j.fencingToken,
             );
+            return publicJob(service.job(j.id));
+          }
         } else {
           if (j.status !== "waiting_for_human")
             throw new FleetError(
@@ -922,6 +997,7 @@ export async function createApp(
           if (service.db.lease(j.profileId)?.expires_at > Date.now())
             throw new FleetError("PROFILE_BUSY", "请先关闭人工接管会话", 409);
           j.status = "queued";
+          delete j.reason;
           j.cancelRequested = false;
         }
         service.saveJob(j);
@@ -960,7 +1036,12 @@ export async function createApp(
       "POST",
       `/profiles/:id/${type}/export`,
       "session:read",
-      ({ pid, body, p }) => queued(`${type}_export`, pid, body, p),
+      ({ pid, body, p }) => {
+        const { idempotencyKey, ...filter } = (
+          type === "cookies" ? CookieExportSchema : SessionExportSchema
+        ).parse(body);
+        return queued(`${type}_export`, pid, filter, p);
+      },
       202,
     );
     route(
@@ -970,14 +1051,16 @@ export async function createApp(
       ({ pid, body, p }) => {
         if (typeof body.artifactId !== "string")
           throw new FleetError("ARTIFACT_REQUIRED", "请先上传加密导入文件");
-        const a = service.readArtifact(body.artifactId);
-        if (a.meta.profileId !== pid)
+        const {idempotencyKey,...input}=SessionImportSchema.parse(body);
+        const meta=service.artifactMeta(input.artifactId);
+        if (meta.profileId !== pid)
           throw new FleetError(
             "ARTIFACT_PROFILE_MISMATCH",
             "文件不属于实例",
             403,
           );
-        return queued(`${type}_import`, pid, body, p);
+        if(Date.parse(meta.expiresAt)<=Date.now())throw new FleetError("ARTIFACT_EXPIRED","文件已过期",410);
+        return queued(`${type}_import`, pid, input, p);
       },
       202,
     );
@@ -1020,10 +1103,11 @@ export async function createApp(
     "/artifacts/:artifactId/download",
     "read",
     ({ params, p, reply }) => {
-      const a = service.readArtifact(params.artifactId);
-      auth.require(p, "read", a.meta.profileId);
-      if (["cookies", "storage-state", "import"].includes(a.meta.type))
-        auth.require(p, "session:read", a.meta.profileId);
+      const meta = service.artifactMeta(params.artifactId);
+      auth.require(p, "read", meta.profileId);
+      if (["cookies", "storage-state", "import"].includes(meta.type))
+        auth.require(p, "session:read", meta.profileId);
+      const a = service.readArtifact(meta.id);
       reply
         .type(a.meta.mimeType)
         .header(
@@ -1211,6 +1295,23 @@ export async function createApp(
         },
       },
     };
+  for (const [path, schema] of Object.entries({
+    "runtime-access": RuntimeAccessSchema,
+    "cookies/export": CookieExportSchema,
+    "cookies/import": SessionImportSchema,
+    "storage-state/export": SessionExportSchema,
+    "storage-state/import": SessionImportSchema,
+    "vision/read": VisionReadSchema,
+    "vision/run": VisionRunSchema,
+    "desktop/control/open": DesktopOpenSchema,
+    "desktop/observe": DesktopObserveSchema,
+    "desktop/step": DesktopStepSchema,
+    "desktop/control/close": DesktopCloseSchema,
+  })) {
+    const operation =
+      openapi.paths["/api/v1/profiles/{id}/" + path][path === "runtime-access" ? "put" : "post"];
+    operation.requestBody.content["application/json"].schema = z.toJSONSchema(schema);
+  }
   app.get("/api/v1/openapi.json", async (req) => {
     auth.require(auth.authenticate(req), "read");
     return openapi;
@@ -1277,7 +1378,7 @@ export async function createApp(
   return { app, service, auth, openapi };
 }
 export function publicJob(j: Job) {
-  const { payload, payloadRef, principal, fencingToken, ...out } = j;
+  const { payload, payloadRef, principal, fencingToken, visionResultRef, ...out } = j;
   return out;
 }
 function publicSnapshot(s: any) {

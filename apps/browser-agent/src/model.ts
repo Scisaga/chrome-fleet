@@ -8,7 +8,7 @@ export const LocatorSchema = z.object({
   label: z.string().max(1000).optional(), text: z.string().max(1000).optional(), iframe: z.string().max(2000).optional(),
 }).strict().refine(v => [v.css, v.role, v.label, v.text].filter(Boolean).length === 1, '定位器必须恰好指定一种定位方式');
 export const StepSchema = z.object({
-  action: z.enum(['goto','click','fill','press','select','waitFor','extractText','screenshot','pages','newPage','switchPage','assertText','upload','download','waitPopup']),
+  action: z.enum(['goto','click','fill','press','select','waitFor','extractText','screenshot','pages','newPage','closePage','switchPage','assertText','upload','download','waitPopup']),
   locator: LocatorSchema.optional(), pageId: z.string().max(80).optional(), url: z.string().max(8000).optional(),
   value: z.string().max(2_000_000).optional(), text: z.string().max(10000).optional(), key: z.string().max(100).optional(),
   values: z.array(z.string().max(1000)).max(100).optional(), timeoutMs: z.number().int().min(1).max(120000).optional(),
@@ -53,7 +53,7 @@ export function parseCookies(document: unknown): Cookie[] {
     if (cookie.partitionKey && !cookie.secure) throw new AgentError('COOKIE_INVALID', '分区 Cookie 必须启用 Secure');
     if (cookie.name.startsWith('__Host-') && (!cookie.secure || cookie.path !== '/' || cookie.domain.startsWith('.'))) throw new AgentError('COOKIE_PREFIX_INVALID', '__Host- Cookie 属性不正确');
     if (cookie.name.startsWith('__Secure-') && !cookie.secure) throw new AgentError('COOKIE_PREFIX_INVALID', '__Secure- Cookie 必须启用 Secure');
-    if (/[\s/\\:@]/.test(cookie.domain)) throw new AgentError('COOKIE_DOMAIN_INVALID', 'Cookie 域名格式无效');
+    if (!/^\.?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/i.test(cookie.domain)) throw new AgentError('COOKIE_DOMAIN_INVALID', 'Cookie 域名格式无效');
   }
   return parsed;
 }

@@ -4,8 +4,10 @@
 | --- | --- | --- |
 | 完整用户目录 | Chrome Local State、网站数据、缓存等 | 每实例独占、固定UID、与keyring和解锁秘密配对；服务器仍可撤销会话 |
 | Cookies JSON | HttpOnly、SameSite、秒级expires、分区属性 | 导入只写Cookie；不迁移localStorage/IndexedDB或设备身份 |
-| storage-state | Cookies、localStorage、显式IndexedDB | 使用Playwright1.64.1原生setStorageState恢复既有持久context；不包含sessionStorage等完整环境 |
+| storage-state | Cookies、localStorage、显式IndexedDB | 自动化模式通过私有管道恢复兼容旧版的站点状态，不包含 sessionStorage 等完整环境 |
 | 完整快照 | 离线用户目录、keyring、镜像和secret版本引用 | 必须先正常停止Chrome/keyring；恢复仅允许停止实例；覆盖恢复点之后数据 |
+
+新版普通 Chrome 默认授权全部站点，签名扩展自动处理导出。可在「会话与备份」限制域或停用。下载前重新检查调用权限，无需切换模式或手动导出。详见[自动导出 Cookie](browser-runtime.md#自动导出-cookie)。
 
 Cookie标准格式为 `{format:"chrome-fleet.cookies",version:1,exportedAt,cookies:[...]}`，expires使用UTC Unix秒，-1为会话Cookie；没有前导点的domain表示host-only，前导点表示域Cookie。当前兼容的 `partitionKey` 与 `_crHasCrossSiteAncestor` 字段保留；不支持字段明确报错。精确域/子域选择语义请参考API文档；替换模式必须明确选择范围，不默认清空所有Cookie。
 
@@ -17,7 +19,7 @@ Cookie标准格式为 `{format:"chrome-fleet.cookies",version:1,exportedAt,cooki
 
 人工确认是用户对当时登录情况的声明。本地 fixture 不证明 Google 永久保持会话。首次登录、验证码、2FA和服务器撤销后的重新验证都需要人工桌面。
 
-Playwright storageState 只导出当前上下文已知的 origin。重启后应先打开需要导出的站点，再导出其 localStorage/IndexedDB；未访问的既有站点可能不在 origins 中。需要覆盖全部站点和完整环境时使用离线完整快照。
+站点状态只导出当前运行已知的来源。重启后应先打开需要导出的站点，再导出其 localStorage/IndexedDB；未访问的既有站点可能不在 origins 中。需要覆盖全部站点和完整环境时使用离线完整快照。
 
 ## 手动登录模式要求与验证记录
 
@@ -41,7 +43,7 @@ Playwright storageState 只导出当前上下文已知的 origin。重启后应�
 
 Chrome 的 `Default`、`Network`、Cookies等目录/文件只表明本地配置或站点数据存在，不能可靠判断当前Google登录身份或服务端会话是否有效。平台在VNC模式不扫描这些文件来宣称登录成功。Google网站登录与Chrome自身的账户同步不同，右上角“Sign in to Chrome”提示不会否定已经完成的网站登录。[Chromium用户目录说明](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/user_data_dir.md)、[Google对Chrome登录的说明](https://support.google.com/chrome/answer/185277?hl=en)。
 
-既有缺少模式字段的实例保持自动化兼容模式，不会自动迁移。可在实例设置的“浏览器模式”切换；操作会正常关闭 Chrome、创建加密恢复点，再使用同一镜像和持久目录启动目标模式。关闭或备份失败会停留当前数据并提示检查，不强制结束或自动恢复旧数据。VNC 模式的 DOM 任务、Cookies/storage-state导入导出和依赖 Playwright 的版本更新停用；完整文件快照与恢复仍可用。VNC 无法判断下载是否完成，因此不自动执行空闲关闭，请手动停止。
+既有缺少模式字段的实例保持自动化兼容模式，不会自动迁移。可在实例设置的“浏览器模式”切换；操作会正常关闭 Chrome、创建加密恢复点，再使用同一镜像和持久目录启动目标模式。关闭或备份失败会停留当前数据并提示检查，不强制结束或自动恢复旧数据。新版 VNC 可自动处理 Cookie 和标签页。定位器与站点状态需要自动化模式。完整文件快照与恢复仍可用。VNC 无法判断下载是否完成，因此不自动执行空闲关闭，请手动停止。
 
 VNC 和自动化模式均已移除 Google 分步填写、身份轮询及账户页主动检测，登录和验证由用户在实例桌面完成。Google 若显示“浏览器或应用可能不安全”，不能据此确认已登录；切换普通 Chrome 也不保证 Google 接受登录，仍需人工核对。
 

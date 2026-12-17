@@ -532,7 +532,7 @@ def prepare_env(config: dict) -> None:
     for line in template.splitlines():
         key = line.split("=", 1)[0]
         lines.append(f"{key}={expected[key]}" if key in expected else line)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "w") as output:
         output.write("\n".join(lines) + "\n")
 

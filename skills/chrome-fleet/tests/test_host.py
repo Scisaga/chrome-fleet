@@ -244,6 +244,14 @@ class HostTests(unittest.TestCase):
             dependencies.assert_not_called()
         self.assertEqual(unknown.read_text(), "ExecStart=/another/service\n")
 
+    def test_initial_env_is_private_and_model_settings_are_not_reported(self):
+        source = Path(self.config["repo_dir"])
+        source.mkdir()
+        (source / ".env.example").write_text("FLEET_PORT=8080\nLLM_API_KEY=fixture\n")
+        host.prepare_env(self.config)
+        self.assertEqual((source / ".env").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(host.read_environment(source), {"FLEET_PORT": str(self.config["port"])})
+
     def test_existing_env_is_not_overwritten_or_modified_before_conflict(self):
         source = Path(self.config["repo_dir"])
         source.mkdir()

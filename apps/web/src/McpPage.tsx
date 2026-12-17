@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { api, message } from "./api";
+import { api, message, type Profile } from "./api";
 import { Button, Icon, Notice, type IconName } from "./components";
 import { mcpGroups, type McpToolMode } from "./mcp-catalog";
 
 const groupIcons: Record<string, IconName> = {
   profiles: "grid", jobs: "terminal", manual: "desktop",
-  sessions: "file", backups: "layers", updates: "refresh",
+  vision: "eye", sessions: "file", backups: "layers", updates: "refresh",
 };
 const modeLabels: Record<McpToolMode, string> = {
-  all: "通用", automation: "自动化模式", conditional: "按模式处理",
+  runtime: "按实例能力", all: "通用", automation: "自动化模式", conditional: "按模式处理",
 };
 const toolCount = mcpGroups.reduce((count, group) => count + group.tools.length, 0);
 
@@ -81,11 +81,23 @@ function TokenField({ notify }: { notify: Notify }) {
   </div>;
 }
 
-export default function McpPage({ origin, canRevealToken, notify }: {
+export default function McpPage({ origin, canRevealToken, notify, profiles }: {
+  profiles: Profile[];
   origin: string;
   canRevealToken: boolean;
   notify: Notify;
 }) {
+  const [profileId,setProfileId]=useState("");
+  const current=profiles.find(p=>p.id===profileId);
+  const modeLabel=(name:string,mode:McpToolMode)=>{
+    if(!current || mode!=="runtime")return modeLabels[mode];
+    const caps=current.capabilities;
+    if(!caps)return current.browserMode==="vnc"?"需要新版镜像":"按模式处理";
+    const value=name==="vision_read"?caps.visionRead:name==="vision_run"?caps.visionWrite:
+      name==="desktop_observe"?caps.desktopRead:name.startsWith("desktop_")?caps.desktopControl:
+      name==="cookies_export"?caps.cookiesRead:name==="cookies_import"?caps.cookiesWrite:caps.tabs;
+    return value?.available?"可用":"不可用";
+  };
   const [search, setSearch] = useState("");
   const endpointId = useId();
   const endpointInput = useRef<HTMLInputElement>(null);
@@ -129,10 +141,14 @@ export default function McpPage({ origin, canRevealToken, notify }: {
         : "请使用签发时保存的独立令牌。可访问的功能和实例由令牌权限决定。"}</p>
     </section>
 
-    <Notice>新建实例默认为 VNC。网页自动化和会话导入导出，需要先在实例设置中切换为自动化模式。Google 账号绑定与人工登录确认仍在管理界面完成。</Notice>
+    <Notice>新建实例默认为 VNC。签名扩展就绪后可自动导出 Cookie 和管理标签页。定位器与站点状态需要自动化模式。Google 账号绑定与人工登录确认仍在管理界面完成。</Notice>
 
     <div className="mcp-catalog-toolbar">
       <div><h2>功能一览</h2><span>{query ? `找到 ${matchingCount} 个工具` : `${mcpGroups.length} 类功能 · ${toolCount} 个工具`}</span></div>
+      <select aria-label="查看实例能力" style={{maxWidth:220}} value={profileId} onChange={e=>setProfileId(e.target.value)}>
+        <option value="">查看实例能力</option>
+        {profiles.filter(p=>!p.archived).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
       <label className="mcp-search"><Icon name="search" size={17} /><input aria-label="搜索 MCP 功能" type="search" placeholder="搜索功能或工具名称…" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
     {groups.length ? <div className="mcp-catalog-grid">
@@ -143,7 +159,7 @@ export default function McpPage({ origin, canRevealToken, notify }: {
           </div>
           <ul className="mcp-tool-list">
             {group.tools.map((tool) => <li key={tool.name} data-mcp-tool={tool.name}>
-              <div className="mcp-tool-title"><code>{tool.name}</code><span className={`mcp-tool-mode ${tool.mode}`}>{modeLabels[tool.mode]}</span></div>
+              <div className="mcp-tool-title"><code>{tool.name}</code><span className={`mcp-tool-mode ${tool.mode}`}>{modeLabel(tool.name,tool.mode)}</span></div>
               <p>{tool.description}</p>
               <span className="mcp-tool-scope">所需权限 <code>{tool.scope}</code></span>
             </li>)}

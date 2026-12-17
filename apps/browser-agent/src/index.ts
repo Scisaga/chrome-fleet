@@ -1,13 +1,16 @@
+import { Extension } from './extension.js';
+import { existsSync } from 'node:fs';
 import Fastify from 'fastify';
-import { chromium, type BrowserContext, type Locator, type Page } from 'playwright';
+import { Browser, type Page } from './cdp.js';
+import { cookieDocument, cookieKey, Filter, importCookies, ImportSchema } from './cookie-transfer.js';
 import { readFile, writeFile, stat, mkdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual,promisify } from 'node:util';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP, connect } from 'node:net';
 import { basename, resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AgentError, CookieSchema, domainMatches, FenceGate, IndexedDbSchema, parseCookies, StepSchema, type LocatorSpec, type Step } from './model.js';
 import { X11Clipboard, validClipboardText } from './x11-clipboard.js';
@@ -17,8 +20,6 @@ import { startVncProxy } from './vnc-proxy.js';
 import { installDesktopPreview } from './desktop-preview.js';
 
 const exec = promisify(execFile);
-const require = createRequire(import.meta.url);
-const playwrightVersion = (require('playwright/package.json') as {version:string}).version;
 const ConfigSchema = z.object({
   browserMode:z.enum(['automation','vnc']).default('automation'),
   headless: z.boolean().default(false), locale: z.string().default('zh-CN'), timezoneId: z.string().default('Asia/Shanghai'),
@@ -52,7 +53,7 @@ function networkErrorCode(error:unknown){return error instanceof Error?error.mes
 function safeError(error:unknown) {
   if (error instanceof AgentError) return {code:error.code,message:error.message,details:error.details};
   if (error instanceof z.ZodError) return {code:'VALIDATION_ERROR',message:'请求参数不符合接口约定'};
-  // Playwright error messages include filled values, page content and sensitive URLs.
+  // Browser error messages include filled values, page content and sensitive URLs.
   if (error instanceof Error && error.name === 'TimeoutError') return {code:'BROWSER_TIMEOUT',message:'浏览器操作超时；动作结果可能未知，请人工检查'};
   return {code:'BROWSER_OPERATION_FAILED',message:'浏览器操作失败；动作结果可能未知，请检查实例状态',networkCode:networkErrorCode(error)};
 }
@@ -77,56 +78,41 @@ export async function startAgent() {
   await mkdir(resolve(stateRoot,'downloads'),{recursive:true,mode:0o700});
   if(config.browserMode==='vnc'){
     const proxy=await startVncProxy(config.proxy);
+    const ext=existsSync('/opt/fleet/extension.json')?await Extension.listen():undefined;
     let browser:NativeBrowser;
     try{browser=await NativeBrowser.launch({userDataDir:resolve(stateRoot,'chrome'),locale:config.locale,timezoneId:config.timezoneId,viewport:config.viewport,proxyServer:proxy.server});}
-    catch(error){await proxy.close();throw error;}
-    const manual=createManualAgent({authToken,browser,proxyVersion:config.proxyVersion,playwrightVersion,keyringHealth,
+    catch(error){ext?.close();await proxy.close();throw error;}
+    const manual=createManualAgent({runtime:ext?{ext,guardUrl,ownsWindow:id=>browser.ownsWindow(id)}:undefined,authToken,browser,proxyVersion:config.proxyVersion,keyringHealth,
       desktopReady:async()=>await portReady(6080)&&await portReady(5900),closeProxy:()=>proxy.close()});
     const signalShutdown=()=>{void manual.shutdown().catch(()=>{process.stderr.write('Chrome 尚未确认正常退出；实例数据未声明保存完成，请通过桌面检查\n');});};
     process.once('SIGTERM',signalShutdown);process.once('SIGINT',signalShutdown);
     await manual.app.listen({host:process.env.AGENT_HOST??'0.0.0.0',port:Number(process.env.AGENT_PORT??8092)});
     return{...manual,context:undefined};
   }
-  const context = await chromium.launchPersistentContext(resolve(stateRoot,'chrome'),{
-    executablePath:process.env.CHROME_PATH ?? '/usr/bin/google-chrome', headless:config.headless, chromiumSandbox:true,
-    locale:config.locale,timezoneId:config.timezoneId, viewport:config.viewport, proxy:config.proxy,
-    acceptDownloads:true, downloadsPath:resolve(stateRoot,'downloads'), timeout:60000,
-    args:['--password-store=gnome-libsecret',`--window-size=${config.viewport.width},${config.viewport.height}`],
-    ignoreDefaultArgs:['--disable-dev-shm-usage','--password-store=basic','--use-mock-keychain'],
-  });
-  context.setDefaultTimeout(15000);
-  context.setDefaultNavigationTimeout(30000);
-  await context.route('**/*',async route => {
-    try { await guardUrl(route.request().url()); await route.continue(); }
-    catch { await route.abort('blockedbyclient').catch(()=>undefined); }
-  });
-  const ids = new WeakMap<Page,string>();
-  let serial = 0;
-  let activeDownloads = 0;
+  const context=await Browser.launch(stateRoot,config,guardUrl);
+  const prefix='page_'+randomUUID()+'_';
   let active: Page = context.pages()[0] ?? await context.newPage();
   let closed = false;
   let executingPage:Page|undefined;
   const desktopClipboard=new X11Clipboard();
   const gate = new FenceGate(async()=>{
-    if(executingPage){const previous=executingPage;await previous.close({runBeforeUnload:false}).catch(()=>undefined);if(active===previous)active=context.pages()[0]??await context.newPage();}
+    if(executingPage){
+      const previous=executingPage;
+      if(active===previous)active=context.pages().find(page=>page!==previous)??await context.newPage();
+      await previous.close().catch(()=>undefined);
+    }
     else await context.close().catch(()=>undefined);
   });
-  const pageId = (page:Page) => { let id=ids.get(page); if(!id){id=`page_${++serial}`;ids.set(page,id);page.on('download',download=>{activeDownloads++;void download.path().catch(()=>null).finally(()=>{activeDownloads=Math.max(0,activeDownloads-1);});});} return id; };
-  for (const page of context.pages()) pageId(page);
-  context.on('page',page=>pageId(page));
+  const pageId=(page:Page)=>prefix+page.id;
   context.on('close',()=>{closed=true;});
   const pickPage = (id?:string) => {
     const page = id ? context.pages().find(p=>pageId(p)===id) : active;
     if(!page || page.isClosed()) throw new AgentError('PAGE_NOT_FOUND','页面不存在或已关闭',404);
     return page;
   };
-  const locate = (page:Page,spec?:LocatorSpec):Locator => {
-    if (!spec) throw new AgentError('LOCATOR_REQUIRED','此操作需要页面定位器');
-    const scope = spec.iframe ? page.frameLocator(spec.iframe) : page;
-    if (spec.css) return scope.locator(spec.css);
-    if (spec.role) return scope.getByRole(spec.role as Parameters<Page['getByRole']>[0],{name:spec.name,exact:true});
-    if (spec.label) return scope.getByLabel(spec.label,{exact:true});
-    return scope.getByText(spec.text!,{exact:true});
+  const locate=(page:Page,spec?:LocatorSpec)=>{
+    if(!spec)throw new AgentError('LOCATOR_REQUIRED','此操作需要页面定位器');
+    return page.locate(spec);
   };
   const pages = async () => Promise.all(context.pages().map(async p=>({pageId:pageId(p),url:p.url(),title:await p.title().catch(()=>''),active:p===active})));
   const humanEvidence = async(page:Page) => {
@@ -143,14 +129,14 @@ export async function startAgent() {
   });
   app.setErrorHandler((error,_req,reply)=>reply.code(error instanceof AgentError?error.statusCode:error instanceof z.ZodError?400:500).send(safeError(error)));
   const previewAvailable=installDesktopPreview(app,()=>!closed&&!config.headless);
-  app.get('/health',async()=>{const desktopReady=await portReady(6080)&&await portReady(5900);return{browserMode:'automation',automationAvailable:true,healthy:!closed,ready:!closed&&desktopReady,desktopReady,desktopPreviewAvailable:previewAvailable(),chromeVersion:context.browser()?.version()??'unknown',playwrightVersion,keyring:await keyringHealth(),sandboxEnabled:true,headless:config.headless,proxyVersion:config.proxyVersion,fencingToken:gate.token,busy:gate.busy,activeDownloads,pages:context.pages().length};});
+  app.get('/health',async()=>{const desktopReady=await portReady(6080)&&await portReady(5900);return{browserMode:'automation',automationAvailable:true,healthy:!closed,ready:!closed&&desktopReady,desktopReady,desktopPreviewAvailable:previewAvailable(),chromeVersion:context.version,backend:'cdp',keyring:await keyringHealth(),sandboxEnabled:true,headless:config.headless,proxyVersion:config.proxyVersion,fencingToken:gate.token,busy:gate.busy,activeDownloads:context.activeDownloads,pages:context.pages().length};});
   app.post('/fence',async req=>{const {token}=z.object({token:z.number().int().positive()}).strict().parse(req.body);await gate.advance(token);if(closed)throw new AgentError('FENCE_RESTART_REQUIRED','旧租约操作已终止，需要受控重启浏览器后接管',409);return{fencingToken:gate.token};});
   app.post('/self-test',async req=>{
     const body=TokenBody.extend({mode:z.enum(['write','read']),proof:z.string().min(32).max(100)}).strict().parse(req.body);
     return gate.run(body.fencingToken,async()=>{
       const validationUrl='https://fleet-validation.invalid/';
       const page=await context.newPage();
-      await page.route('https://fleet-validation.invalid/**',route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Chrome Fleet 隔离验证</title><main id="identity">验证页面</main>'}));
+      await page.localDocument(new URL(validationUrl).origin);
       try{
         await page.goto(validationUrl,{timeout:10000,waitUntil:'domcontentloaded'});
         if(body.mode==='write'){
@@ -161,10 +147,10 @@ export async function startAgent() {
             const db=await new Promise<IDBDatabase>((done,fail)=>{const req=indexedDB.open('fleet-validation',1);req.onupgradeneeded=()=>req.result.createObjectStore('proofs');req.onsuccess=()=>done(req.result);req.onerror=()=>fail(req.error);});
             await new Promise<void>((done,fail)=>{const tx=db.transaction('proofs','readwrite');tx.objectStore('proofs').put(proof,'proof');tx.oncomplete=()=>done();tx.onerror=()=>fail(tx.error);});db.close();
           },body.proof);
-          const exported=await context.storageState({indexedDB:true});
+          const exported=await context.storageState();
           const origin=exported.origins.find(o=>o.origin===validationUrl.slice(0,-1)) as {indexedDB?:unknown[]}|undefined;
           if(!origin?.indexedDB?.length)throw new AgentError('INDEXEDDB_EXPORT_FAILED','IndexedDB 导出验证失败');
-          await context.setStorageState(exported);
+          await context.setStorageState(exported,exported,true);
         }
         await page.reload({timeout:10000});
         const values=await page.evaluate(async()=>{
@@ -184,7 +170,7 @@ export async function startAgent() {
         const sandboxPage=await context.newPage();let sandboxText='';
         try{await sandboxPage.goto('chrome://sandbox');sandboxText=await sandboxPage.locator('body').innerText();}finally{await sandboxPage.close();}
         if(!sandboxText.includes('adequately sandboxed')||/SUID Sandbox\s+No[\s\S]*Namespace Sandbox\s+No/.test(sandboxText))throw new AgentError('SANDBOX_TEST_FAILED','Chrome sandbox 运行验证失败');
-        return{passed:true,checks:{chrome:true,sandbox:true,keyring:true,keyringKeyStable:body.mode==='read',persistentCookie:true,httpOnly:true,partitionedCookie:true,localStorage:true,indexedDB:true,storageStateRoundTrip:body.mode==='write'},chromeVersion:context.browser()?.version(),playwrightVersion};
+        return{passed:true,checks:{chrome:true,sandbox:true,keyring:true,keyringKeyStable:body.mode==='read',persistentCookie:true,httpOnly:true,partitionedCookie:true,localStorage:true,indexedDB:true,storageStateRoundTrip:body.mode==='write'},chromeVersion:context.version,backend:"cdp"};
       }finally{await page.close();}
     });
   });
@@ -206,11 +192,17 @@ export async function startAgent() {
           const page=pickPage(step.pageId);executingPage=page;
           const pre=await humanEvidence(page);
           if(pre && !['pages','screenshot','extractText'].includes(step.action)) return {status:'waiting_for_human',results,artifacts,completedSteps,evidence:pre};
-          page.setDefaultTimeout(timeout);page.setDefaultNavigationTimeout(timeout);
+
           let result:unknown={};
           switch(step.action) {
             case 'pages': result=await pages();break;
             case 'newPage': {const p=await context.newPage();active=p; if(step.url){await guardUrl(step.url);sideEffectStarted=true;await p.goto(step.url,{timeout,waitUntil:'domcontentloaded'});} result={pageId:pageId(p)};break;}
+            case 'closePage': {
+              if(!step.pageId || context.pages().length<2)throw new AgentError('PAGE_REQUIRED','请指定标签页并保留至少一页');
+              sideEffectStarted=true;await page.close();
+              if(page===active){active=context.pages().find(p=>p!==page)!;await active.bringToFront();}
+              result={pageId:pageId(page)};break;
+            }
             case 'switchPage': active=pickPage(step.pageId??step.value);await active.bringToFront();result={pageId:pageId(active)};break;
             case 'goto': if(!step.url)throw new AgentError('URL_REQUIRED','导航需要网页地址');await guardUrl(step.url);sideEffectStarted=true;await page.goto(step.url,{timeout,waitUntil:'domcontentloaded'});result={pageId:pageId(page),url:page.url()};break;
             case 'click': sideEffectStarted=true;await locate(page,step.locator).click({timeout});break;
@@ -222,8 +214,8 @@ export async function startAgent() {
             case 'assertText': {const wanted=step.text??step.value;if(wanted===undefined)throw new AgentError('TEXT_REQUIRED','断言需要 text');await locate(page,step.locator).filter({hasText:wanted}).waitFor({state:'visible',timeout});result={matched:true};break;}
             case 'screenshot': {if(await humanEvidence(page))throw new AgentError('HUMAN_CAPTURE_FORBIDDEN','人工验证期间禁止自动截图');const bytes=await page.screenshot({type:'png',fullPage:step.fullPage??false,timeout});artifacts.push({type:'screenshot',mimeType:'image/png',base64:bytes.toString('base64')});result={artifactIndex:artifacts.length-1};break;}
             case 'upload': {if(!step.artifactId || !step.base64)throw new AgentError('ARTIFACT_REQUIRED','上传必须使用控制服务授权的 artifact');const bytes=Buffer.from(step.base64,'base64');if(bytes.length>16*1024*1024)throw new AgentError('ARTIFACT_TOO_LARGE','上传文件超出限制');sideEffectStarted=true;await locate(page,step.locator).setInputFiles({name:basename(step.fileName??'upload.bin'),mimeType:step.mimeType??'application/octet-stream',buffer:bytes},{timeout});result={uploaded:true,size:bytes.length};break;}
-            case 'download': {sideEffectStarted=!!step.locator;const [download]=await Promise.all([page.waitForEvent('download',{timeout}),step.locator?locate(page,step.locator).click({timeout}):Promise.resolve()]);const cancelTimer=setTimeout(()=>{void download.cancel();},timeout);try{const path=await download.path();if(!path)throw new AgentError('DOWNLOAD_FAILED','下载未生成文件');const file=await stat(path);if(file.size>16*1024*1024)throw new AgentError('ARTIFACT_TOO_LARGE','下载文件超出限制');artifacts.push({type:'download',mimeType:'application/octet-stream',base64:(await readFile(path)).toString('base64'),fileName:basename(download.suggestedFilename())});await download.delete();result={artifactIndex:artifacts.length-1};}finally{clearTimeout(cancelTimer);}break;}
-            case 'waitPopup': {sideEffectStarted=!!step.locator;const [popup]=await Promise.all([page.waitForEvent('popup',{timeout}),step.locator?locate(page,step.locator).click({timeout}):Promise.resolve()]);active=popup;result={pageId:pageId(popup),url:popup.url()};break;}
+            case 'download': {sideEffectStarted=!!step.locator;const download=await page.waitForEvent('download',timeout,async()=>{if(step.locator)await locate(page,step.locator).click({timeout});});const cancelTimer=setTimeout(()=>{void download.cancel();},timeout);try{const path=await download.path();if(!path)throw new AgentError('DOWNLOAD_FAILED','下载未生成文件');const file=await stat(path);if(file.size>16*1024*1024)throw new AgentError('ARTIFACT_TOO_LARGE','下载文件超出限制');artifacts.push({type:'download',mimeType:'application/octet-stream',base64:(await readFile(path)).toString('base64'),fileName:basename(download.suggestedFilename())});result={artifactIndex:artifacts.length-1};}finally{clearTimeout(cancelTimer);await download.delete();}break;}
+            case 'waitPopup': {sideEffectStarted=!!step.locator;const popup=await page.waitForEvent('popup',timeout,async()=>{if(step.locator)await locate(page,step.locator).click({timeout});});active=popup;result={pageId:pageId(popup),url:popup.url()};break;}
           }
           gate.assert(body.fencingToken);
           completedSteps=index+1;results.push({index,action:step.action,result});
@@ -238,38 +230,20 @@ export async function startAgent() {
     });
   });
 
-  const ImportSchema=TokenBody.extend({document:z.unknown(),mode:z.enum(['merge','replace','replace_domains']).default('merge'),domains:z.array(z.string().min(1).max(253)).min(1).max(100).optional(),dryRun:z.boolean().default(false)}).strict();
   app.post('/cookies/export',async req=>{
-    const body=TokenBody.extend({urls:z.array(z.string().url()).max(100).optional(),domains:z.array(z.string()).max(100).optional()}).strict().parse(req.body);
-    return gate.run(body.fencingToken,async()=>{let cookies=await context.cookies(body.urls);if(body.domains)cookies=cookies.filter(c=>domainMatches(c.domain,body.domains!));return{document:{format:'chrome-fleet.cookies',version:1,exportedAt:new Date().toISOString(),cookies},count:cookies.length,scope:'cookies_only'};});
+    const body=TokenBody.merge(Filter).strict().parse(req.body);
+    return gate.run(body.fencingToken,async()=>cookieDocument(await context.read(body)));
   });
   app.post('/cookies/import',async req=>{
     const body=ImportSchema.parse(req.body);
-    const cookies=parseCookies(body.document);
-    if(body.mode!=='merge'&&!body.domains)throw new AgentError('DOMAINS_REQUIRED','替换导入必须显式指定 domains，不允许默认清空整个实例');
-    if(body.domains&&cookies.some(c=>!domainMatches(c.domain,body.domains!)))throw new AgentError('COOKIE_SCOPE_MISMATCH','Cookie 超出所选域名范围');
-    return gate.run(body.fencingToken,async()=>{
-      if(body.dryRun)return{valid:true,count:cookies.length,dryRun:true,loginStatus:'unknown',unsupported:[]};
-      const before=await context.cookies();
-      const retained=body.mode!=='merge'?before.filter(c=>!domainMatches(c.domain,body.domains!)):before;
-      const results=cookies.map((_cookie,index)=>({index,status:'not_attempted'}));let failedIndex:number|undefined;
-      try {
-        if(body.mode!=='merge'){await context.clearCookies();await context.addCookies(retained);}
-        for(let index=0;index<cookies.length;index++){failedIndex=index;gate.assert(body.fencingToken);await context.addCookies([cookies[index]!]);results[index]!.status='imported';}
-        return{imported:cookies.length,results,loginStatus:'unknown',message:'Cookie 写入成功，请在此实例桌面自行确认登录情况',unsupported:[]};
-      }catch{
-        if(failedIndex!==undefined&&results[failedIndex]!.status!=='imported')results[failedIndex]!.status='failed';
-        let rollbackSucceeded=false;try{await context.clearCookies();await context.addCookies(before);rollbackSucceeded=true;}catch{}
-        throw new AgentError('COOKIE_IMPORT_FAILED',rollbackSucceeded?'Cookie 导入失败，已恢复导入前的 Cookie':'Cookie 导入及恢复失败，当前部分写入结果未知，请停止任务并人工检查',409,{results,failedIndex,appliedCount:results.filter(r=>r.status==='imported').length,rollbackSucceeded,outcomeUnknown:!rollbackSucceeded});
-      }
-    });
+    return gate.run(body.fencingToken,()=>importCookies(body,context,gate));
   });
   app.post('/storage-state/export',async req=>{
     const body=TokenBody.extend({domains:z.array(z.string()).max(100).optional()}).strict().parse(req.body);
     return gate.run(body.fencingToken,async()=>{
-      const state=await context.storageState({indexedDB:true});
+      const state=await context.storageState({domains:body.domains});
       if(body.domains){state.cookies=state.cookies.filter(c=>domainMatches(c.domain,body.domains!));state.origins=state.origins.filter(o=>domainMatches(new URL(o.origin).hostname,body.domains!));}
-      return{document:{format:'chrome-fleet.storage-state',version:1,playwrightVersion,state},scope:['cookies','localStorage','indexedDB'],excluded:['sessionStorage','cache','serviceWorkers','opfs','credentials']};
+      return{document:{format:'chrome-fleet.storage-state',version:1,state},scope:['cookies','localStorage','indexedDB'],excluded:['sessionStorage','cache','serviceWorkers','opfs','credentials']};
     });
   });
   app.post('/storage-state/import',async req=>{
@@ -279,30 +253,30 @@ export async function startAgent() {
     const state=z.object({cookies:z.array(CookieSchema).max(10000),origins:z.array(z.object({origin:z.string().url(),localStorage:z.array(z.object({name:z.string(),value:z.string()}).strict()).max(10000),indexedDB:z.array(IndexedDbSchema).optional()}).strict()).max(1000)}).strict().parse(raw);
     parseCookies(state.cookies);
     for(const origin of state.origins){const parsed=new URL(origin.origin);if(!['http:','https:'].includes(parsed.protocol)||parsed.origin!==origin.origin)throw new AgentError('ORIGIN_INVALID','站点状态必须使用 HTTP/HTTPS origin');}
-    if(body.mode!=='merge'&&!body.domains)throw new AgentError('DOMAINS_REQUIRED','替换导入必须显式指定 domains，不允许默认清空整个实例');
+    if(body.mode!=='merge'&&!body.domains?.length)throw new AgentError('DOMAINS_REQUIRED','替换导入必须显式指定 domains，不允许默认清空整个实例');
     if(body.domains&&(state.cookies.some(c=>!domainMatches(c.domain,body.domains!))||state.origins.some(o=>!domainMatches(new URL(o.origin).hostname,body.domains!))))throw new AgentError('STORAGE_SCOPE_MISMATCH','站点状态超出所选域名范围');
     return gate.run(body.fencingToken,async()=>{
-      const before=await context.storageState({indexedDB:true,opfs:true,credentials:true});
+      const before=await context.storageState({opfs:true,domains:body.domains,include:state.origins.map(entry=>entry.origin)});
       const extended=before as unknown as {credentials?:unknown[],origins:({origin:string,localStorage:{name:string,value:string}[],indexedDB?:Record<string,unknown>[],opfs?:unknown[]})[]};
       if(extended.credentials?.length||extended.origins.some(o=>o.opfs?.length))throw new AgentError('STORAGE_EXISTING_SCOPE_UNSUPPORTED','当前实例包含 OPFS 或虚拟 passkey；此导入无法无损保留这些数据，请使用完整快照恢复');
       if(body.dryRun)return{valid:true,dryRun:true,cookies:state.cookies.length,origins:state.origins.length,supportsIndexedDB:true,loginStatus:'unknown'};
       let merged:typeof before;
       {
-        const importedKeys=new Set(state.cookies.map(c=>`${c.name}|${c.domain}|${c.path}|${c.partitionKey??''}`));
+        const importedKeys=new Set(state.cookies.map(cookieKey));
         const importedOrigins=new Set(state.origins.map(o=>o.origin));
-        const cookies=before.cookies.filter(c=>!importedKeys.has(`${c.name}|${c.domain}|${c.path}|${'partitionKey' in c?c.partitionKey:''}`)&&!(body.mode!=='merge'&&domainMatches(c.domain,body.domains!)));
+        const cookies=before.cookies.filter(c=>!importedKeys.has(cookieKey(c))&&!(body.mode!=='merge'&&domainMatches(c.domain,body.domains!)));
         const origins=before.origins.filter(o=>!importedOrigins.has(o.origin)&&!(body.mode!=='merge'&&domainMatches(new URL(o.origin).hostname,body.domains!)));
         const imports=state.origins.map(origin=>{
           if(body.mode!=='merge')return origin;
           const current=extended.origins.find(o=>o.origin===origin.origin);if(!current)return origin;
           const local=new Map(current.localStorage.map(entry=>[entry.name,entry]));for(const entry of origin.localStorage)local.set(entry.name,entry);
           const databases=new Map((current.indexedDB??[]).map(db=>[db.name,db]));
-          for(const db of origin.indexedDB??[]){const existing=databases.get(db.name);if(existing&&JSON.stringify(existing)!==JSON.stringify(db))throw new AgentError('INDEXEDDB_MERGE_CONFLICT','IndexedDB 数据库已存在且内容不同；请显式选择按域替换');databases.set(db.name,db);}
+          for(const db of origin.indexedDB??[]){const existing=databases.get(db.name);if(existing&&!isDeepStrictEqual(existing,db))throw new AgentError('INDEXEDDB_MERGE_CONFLICT','IndexedDB 数据库已存在且内容不同；请显式选择按域替换');databases.set(db.name,db);}
           return{...origin,localStorage:[...local.values()],indexedDB:[...databases.values()]};
         });
         merged={cookies:[...cookies,...state.cookies],origins:[...origins,...imports] as typeof before.origins};
       }
-      try{await context.setStorageState(merged);}catch{let rollbackSucceeded=false;try{await context.setStorageState(before);rollbackSucceeded=true;}catch{}throw new AgentError('STORAGE_IMPORT_FAILED',rollbackSucceeded?'站点状态导入失败，已恢复导入前状态':'站点状态导入及恢复失败，当前结果未知，请人工检查',409,{rollbackSucceeded,outcomeUnknown:!rollbackSucceeded});}
+      try{await context.setStorageState(merged,before);}catch{let rollbackSucceeded=false;try{await context.setStorageState(before,merged,true);rollbackSucceeded=true;}catch{}throw new AgentError('STORAGE_IMPORT_FAILED',rollbackSucceeded?'站点状态导入失败，已恢复导入前状态':'站点状态导入及恢复失败，当前结果未知，请人工检查',409,{rollbackSucceeded,outcomeUnknown:!rollbackSucceeded});}
       return{imported:true,cookies:state.cookies.length,origins:state.origins.length,loginStatus:'unknown',scope:['cookies','localStorage','indexedDB'],message:'已导入；请在桌面自行确认登录状态'};
     });
   });

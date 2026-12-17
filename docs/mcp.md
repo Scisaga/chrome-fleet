@@ -1,6 +1,6 @@
 # MCP HTTP 连接
 
-管理界面左侧的「MCP」菜单打开 `/integrations/mcp`，可以复制服务地址、搜索 6 类 34 个工具，并查看各工具的用途、权限和浏览器模式要求。MCP 客户端使用的协议入口是 `/mcp`。
+管理界面左侧的「MCP」菜单打开 `/integrations/mcp`，可以复制服务地址、搜索 7 类 43 个工具，并查看各工具的用途、权限和浏览器模式要求。MCP 客户端使用的协议入口是 `/mcp`。
 
 **本机和局域网访问 MCP 都需要令牌。** 管理页面的登录会话仅供网页使用。使用初始管理员令牌登录后，可点击「显示令牌」和「复制令牌」。复制的内容不含 `Bearer ` 前缀。页面在 60 秒后、切到后台或离开时清空显示。独立令牌请使用签发时保存的值，建议为客户端仅授予所需的权限和实例范围。
 
@@ -52,7 +52,7 @@ await client.close();
 
 两种传输均复用 `/api/v1` 的业务、鉴权与持久化队列。单步浏览器工具提交 `POST /api/v1/jobs`，先返回 `jobId`，再用 `jobs_get` 查询。断线不代表操作没有发生，不会自动重放点击、导航或提交。
 
-新建实例默认 `browserMode:"vnc"`，提供生命周期与人工桌面，不执行Playwright网页任务或自动账号检测；需要网页任务能力时，先在实例设置中切换为自动化模式。VNC账号映射须在管理页面人工确认。
+新建实例默认 `browserMode:"vnc"`，用 `profiles_get` 检查实际能力。新版 VNC 支持 Cookie 传输、标签页及获准的视觉任务。定位器、站点状态和浏览器出口测试使用自动化模式。人工登录和验证使用普通 Chrome 的 VNC 桌面。
 
 ## 工具与权限
 
@@ -66,11 +66,19 @@ await client.close();
 | `jobs_submit`, `jobs_cancel`, `jobs_resume` | `automate` | 队列操作 |
 | `jobs_get` | `read` | 进度、结果与失败摘要 |
 | `browser_pages_list`, `browser_navigate`, `browser_click`, `browser_fill`, `browser_extract`, `browser_screenshot` | `automate` | 同一队列返回 jobId |
+| `browser_page_open`, `browser_page_switch`, `browser_page_close` | `automate` | 打开、切换或关闭指定标签页，返回 jobId |
+| `vision_read` | `vision:read` | 提交内网识别任务 |
+| `vision_run` | `vision:read` 和 `automate` | 提交受限视觉操作任务 |
+| `desktop_observe` | `desktop:read` | 实时 PNG 和画面元数据，使用控制权时还需 `desktop:control` |
+| `desktop_control_open`, `desktop_step` | `desktop:read` 和 `desktop:control` | 申请限时独占控制或执行一步 |
+| `desktop_control_close` | `desktop:control` | 主动释放本人控制权 |
 | `cookies_export`, `storage_state_export` | `session:read` | 加密 artifact 引用，不返回正文 |
 | `cookies_import`, `storage_state_import` | `session:write` | 从授权 artifact 导入 |
 | `profiles_backup`, `profiles_restore` | `backup` | 完整一致性快照及恢复 |
 | `artifacts_get`, `browser_versions_list` | `read` | 元数据，不自动下载 |
 | `browser_updates_check`, `browser_updates_apply`, `browser_updates_rollback` | `update` | 官方版本检查和受控升级/回滚任务 |
+
+`cookies_export` 保留 `profileId`、`domains` 及幂等键，增加可选 `urls`。用 `jobs_get` 取得 `result.artifactId` 后通过授权 REST 下载，下载还需要 `read`。查询视觉正文另需 `vision:read`。只有 `desktop_observe` 通过图片内容块返回 PNG，`browser_screenshot` 继续返回文件引用。外部控制每步使用新画面和幂等键，见[操作字段和限制](browser-runtime.md#内网模型与外部控制)。
 
 所有工具有严格参数 schema、输出 schema 和 `readOnlyHint/destructiveHint/idempotentHint/openWorldHint`。成功返回 `structuredContent: {ok:true,data,requestId}`；业务错误返回 `isError:true` 与 `{ok:false,error:{code,message},requestId?}`。错误消息不回显参数、凭证或控制服务原始异常。
 
@@ -111,6 +119,6 @@ npm run test -w @chrome-fleet/mcp-bridge
 node --import tsx --test tests/integration/origins.test.ts
 ```
 
-自动测试覆盖官方客户端两种传输、34 个工具、队列映射、密码字段拒绝、敏感输出脱敏、精确 LAN/WireGuard/loopback Host-Origin 配对、桌面 WebSocket 授权和凭证即时撤销；不访问真实 Google 账号。
+自动测试覆盖官方客户端两种传输、43 个工具、队列映射、密码字段拒绝、敏感输出脱敏、精确 LAN/WireGuard/loopback Host-Origin 配对、桌面 WebSocket 授权和凭证即时撤销；不访问真实 Google 账号。
 
 账号自动检测工具 `accounts_check` 已移除。Google 与关联平台均由用户在管理界面人工确认；关联平台确认位于实例详情。

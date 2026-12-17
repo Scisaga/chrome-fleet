@@ -1,4 +1,4 @@
-import type { PlatformAccount } from "@chrome-fleet/contracts";
+import type { PlatformAccount, Capabilities, RuntimeAccess } from "@chrome-fleet/contracts";
 export type { Platform, PlatformInput, PlatformAccount } from "@chrome-fleet/contracts";
 export class ApiError extends Error {
   code: string;
@@ -137,6 +137,8 @@ export interface HostMetrics {
   errorCode?: string;
 }
 export interface Profile {
+  runtimeAccess?: RuntimeAccess;
+  capabilities?: Capabilities;
   id: string;
   name: string;
   tags: string[];
@@ -171,6 +173,8 @@ export interface Profile {
   lastUpdateId?: string;
   resources?: { memoryMb: number; cpus: number; pidsLimit: number };
   health?: {
+    extension?: {id:string;version:string;ready:boolean};
+    backend?: string;
     browserMode?: "vnc" | "automation";
     desktopPreviewAvailable?: boolean;
     ready?: boolean;

@@ -1,0 +1,26 @@
+name: Browser runtime
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.0
+          cache: npm
+      - run: npm ci
+      - run: node apps/browser-extension/package.mjs verify
+      - run: npm run build
+      - run: npm run check
+      - run: npm test
+      - name: Check the pruned production dependency tree
+        run: npm prune --omit=dev --ignore-scripts && node scripts/verify-production.mjs "$PWD"
+      - name: Verify the service and browser production installations
+        run: |
+          docker build -f docker/services/Dockerfile --target runtime -t fleet-services-ci .
+          docker build -f docker/browser/Dockerfile --target agent-build -t fleet-agent-ci .
+          docker run --rm --network none --entrypoint node fleet-services-ci /tmp/verify-production.mjs /app
+          docker run --rm --network none --entrypoint node fleet-agent-ci scripts/verify-production.mjs /build

@@ -10,3 +10,7 @@ account.txt
 accounts.txt
 **/account.txt
 **/accounts.txt
+**/node_modules
+.env.*
+**/*.pem
+**/*.key

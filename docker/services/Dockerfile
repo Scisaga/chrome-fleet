@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 FROM node:24.22.0-bookworm-slim AS build
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 WORKDIR /app
 COPY . .
-RUN npm ci && npm run build
+RUN npm ci && npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM node:24.22.0-bookworm-slim AS runtime
 WORKDIR /app
@@ -14,6 +13,8 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps ./apps
+COPY scripts/verify-production.mjs /tmp/verify-production.mjs
+RUN node /tmp/verify-production.mjs /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tar && rm -rf /var/lib/apt/lists/*
 
 FROM runtime AS control-plane

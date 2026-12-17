@@ -144,6 +144,7 @@ export const StepSchema = z
       "screenshot",
       "pages",
       "newPage",
+      "closePage",
       "switchPage",
       "assertText",
       "upload",
@@ -184,6 +185,9 @@ export const Scopes = [
   "automate",
   "session:read",
   "session:write",
+  "vision:read",
+  "desktop:read",
+  "desktop:control",
   "backup",
   "update",
   "admin",
@@ -214,3 +218,139 @@ export class FleetError extends Error {
     super(message);
   }
 }
+
+const domain = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .regex(/^\.?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/i);
+const domains = z.array(domain).max(100);
+const origin = z
+  .string()
+  .url()
+  .max(2048)
+  .refine((s) => /^https?:\/\//.test(s) && new URL(s).origin === s);
+const origins = z.array(origin).max(32);
+const idempotencyKey = z.string().min(1).max(128).optional();
+export const SessionExportSchema = z.object({ domains: domains.optional(), idempotencyKey }).strict();
+export const CookieExportSchema = SessionExportSchema.extend({
+  urls: z.array(AccountPageUrl).max(100).optional(),
+});
+export const SessionImportSchema = SessionExportSchema.extend({
+  artifactId: z.string().min(1).max(160),
+  mode: z.enum(["merge", "replace", "replace_domains"]).optional(),
+  dryRun: z.boolean().optional(),
+});
+export const RuntimeAccessSchema = z
+  .object({
+    cookieSites: z.union([z.literal("*"), domains]).default("*"),
+    cookieWrite: z.boolean().default(true),
+    tabs: z.boolean().default(true),
+    visionOrigins: origins.default([]),
+    visionInput: z.boolean().default(false),
+    externalRead: z.boolean().default(false),
+    externalControl: z.boolean().default(false),
+  })
+  .strict();
+export type RuntimeAccess = z.infer<typeof RuntimeAccessSchema>;
+export interface Capability {
+  available: boolean;
+  reason?: string;
+}
+export type Capabilities = Record<
+  | "cookiesRead"
+  | "cookiesWrite"
+  | "storageState"
+  | "tabs"
+  | "visionRead"
+  | "visionWrite"
+  | "desktopRead"
+  | "desktopControl",
+  Capability
+>;
+const point = { x: z.number().int().min(0).max(7680), y: z.number().int().min(0).max(4320) };
+const field = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[\p{L}\p{N}_-]+$/u)
+  .refine((k) => !["constructor", "__proto__", "prototype"].includes(k));
+const inputs = z
+  .record(
+    field,
+    z
+      .string()
+      .max(4096)
+      .regex(/^[^\x00-\x1f]*$/),
+  )
+  .refine((v) => Object.keys(v).length <= 32);
+export const DesktopActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("click"), ...point }).strict(),
+  z
+    .object({
+      action: z.literal("scroll"),
+      ...point,
+      delta: z
+        .number()
+        .int()
+        .min(-10)
+        .max(10)
+        .refine((n) => n !== 0),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("key"),
+      key: z.enum(["Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]),
+    })
+    .strict(),
+  z.object({ action: z.literal("input"), input: field }).strict(),
+]);
+export type DesktopAction = z.infer<typeof DesktopActionSchema>;
+const timeoutMs = z.number().int().min(1000).max(900000).default(120000);
+const allowedActions = z
+  .array(z.enum(["click", "scroll", "input", "key"]))
+  .min(1)
+  .max(4);
+const scope = { origins: origins.min(1), idempotencyKey };
+export const VisionReadSchema = z
+  .object({ ...scope, timeoutMs, prompt: z.string().min(1).max(2000), fields: z.array(field).min(1).max(32) })
+  .strict();
+const actions = { allowedActions, inputs: inputs.default({}) };
+export const VisionRunSchema = z
+  .object({
+    ...scope,
+    ...actions,
+    timeoutMs,
+    goal: z.string().min(1).max(2000),
+    acceptance: z.string().min(1).max(1000),
+    maxSteps: z.number().int().min(1).max(30).default(8),
+  })
+  .strict();
+export const DesktopOpenSchema = z
+  .object({ ...scope, ...actions, durationSeconds: z.number().int().min(10).max(600).default(120) })
+  .strict();
+const controlId = z
+  .string()
+  .max(128)
+  .regex(/^control_[a-f0-9-]+$/);
+export const DesktopObserveSchema = z.union([
+  z.object({ controlId }).strict(),
+  z.object({ origins: origins.min(1) }).strict(),
+]);
+export const DesktopStepSchema = z
+  .object({ controlId, frameId: z.string().min(1).max(128), action: DesktopActionSchema, idempotencyKey })
+  .strict();
+export const DesktopCloseSchema = z.object({ controlId }).strict();
+export type VisionRead = z.input<typeof VisionReadSchema>;
+export type VisionRun = z.input<typeof VisionRunSchema>;
+export type DesktopOpen = z.input<typeof DesktopOpenSchema>;
+export type DesktopFrame = {
+  frameId: string;
+  width: number;
+  height: number;
+  expiresAt: string;
+  mimeType: "image/png";
+  base64: string;
+};

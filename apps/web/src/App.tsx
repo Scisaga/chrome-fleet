@@ -22,6 +22,7 @@ import {
   type GoogleAccountOption,
 } from "./api";
 import AccountManager from "./AccountManager";
+import { RuntimePanel, ExportStatus, splitScope } from "./RuntimePanel";
 import McpPage from "./McpPage";
 import PlatformsPage from "./PlatformsPage";
 import PlatformLinksPanel from "./PlatformLinksPanel";
@@ -778,7 +779,7 @@ export default function App() {
             <JobsPanel notify={notify} profiles={profiles} jobId={route.jobId} onSelectJob={(jobId) => navigateRoute({ kind: "page", view: "jobs", jobId })} />
           )}
           {route.kind === "page" && view === "updates" && <UpdatesPanel notify={notify} />}
-          {route.kind === "page" && view === "mcp" && <McpPage origin={window.location.origin} canRevealToken={canRevealToken && !desktopExpanded} notify={notify} />}
+          {route.kind === "page" && view === "mcp" && <McpPage profiles={profiles} origin={window.location.origin} canRevealToken={canRevealToken && !desktopExpanded} notify={notify} />}
           {route.kind === "page" && view === "guide" && <Guide />}
           {route.kind === "page" && view === "platforms" && <PlatformsPage />}
         </main>
@@ -1652,7 +1653,7 @@ function ProfileDetail({
                 >
                   {p.chromeVersion || "尚未运行"}
                 </Info>
-                {browserMode(p) !== "vnc" && <Info label="Playwright">{p.playwrightVersion || "—"}</Info>}
+                {browserMode(p) !== "vnc" && <Info label="运行后端">{p.health?.backend || p.playwrightVersion || "—"}</Info>}
                 <Info label="Agent 最近健康">
                   {p.state !== "running"
                     ? "未运行"
@@ -1815,8 +1816,11 @@ function ProfileDetail({
         {tab === "tasks" && (
           <JobsPanel profileId={p.id} profiles={[p]} notify={notify} jobId={jobId} onSelectJob={onSelectJob} />
         )}
-        {tab === "sessions" && <SessionsPanel profile={p} notify={notify} />}
-        {tab === "updates" && (browserMode(p) === "vnc" ? <Notice>当前为 VNC 模式，浏览器更新所需的自动化兼容验证未启用。请在实例设置单独管理浏览器模式。</Notice> : <UpdatesPanel profile={p} notify={notify} />)}
+        {tab === "sessions" && <SessionsPanel key={p.id} profile={p} notify={notify} />}
+        {tab === "updates" && <>
+          {browserMode(p) === "vnc" && <Notice>普通 Chrome 仅在此处选择单个实例更新。候选镜像需通过扩展安装与重建验证，未通过时将推迟更新。</Notice>}
+          <UpdatesPanel profile={p} notify={notify} />
+        </>}
       </div>
     </>
   );
@@ -2211,8 +2215,8 @@ function JobsPanel({
   jobId?: string;
   onSelectJob: (jobId?: string) => void;
 }) {
-  const automationProfiles = profiles.filter((profile) => !profile.archived && browserMode(profile) === "automation");
-  const vnc = Boolean(profileId && browserMode(profiles.find((profile) => profile.id === profileId)) === "vnc");
+  const automationProfiles = profiles.filter((profile) => !profile.archived && (browserMode(profile) === "automation" || profile.capabilities?.tabs.available));
+  const vnc = Boolean(profileId && !automationProfiles.some(profile=>profile.id===profileId));
   const [targetId, setTargetId] = useState(
     profileId || automationProfiles[0]?.id || "",
   );
@@ -2384,7 +2388,6 @@ function JobsPanel({
                           {state === "waiting_for_human" && (
                             <Button
                               busy={busy === j.id}
-                              disabled={browserMode(profiles.find((profile) => profile.id === j.profileId)) === "vnc"}
                               onClick={() => void control(j, "resume")}
                             >
                               恢复
@@ -2466,7 +2469,7 @@ function JobsPanel({
             </Field>
             <Field
               label="任务步骤（JSON）"
-              hint="支持 goto、click、fill、extractText、screenshot、waitFor 等受限步骤；不支持任意脚本执行"
+              hint="普通 Chrome 支持 pages、newPage、switchPage、goto、closePage。定位器及网页截图需要自动化模式。"
             >
               <textarea
                 className="code-input"
@@ -2474,6 +2477,7 @@ function JobsPanel({
                 required
                 rows={10}
                 defaultValue={
+                  browserMode(profiles.find(p=>p.id===(profileId||targetId)))==="vnc" ? '[{"action":"pages"}]' :
                   '[\n  { "action": "goto", "url": "https://example.com" },\n  { "action": "extractText", "locator": { "css": "h1" } }\n]'
                 }
               />
@@ -2595,12 +2599,21 @@ function ArtifactLinks({ value }: { value: any }) {
 }
 
 function SessionsPanel({
-  profile: p,
+  profile,
   notify,
 }: {
   profile: Profile;
   notify: Notify;
 }) {
+  const [p,setProfile]=useState(profile);
+  const [exportJobs,setExportJobs]=useState<Record<string,string>>({});
+  const [domains,setDomains]=useState("");
+  const [urls,setUrls]=useState("");
+  useEffect(()=>{setProfile(profile);},[profile]);
+  const canTransfer=(type:string,write=false)=> {
+    const cap=type==="cookies"?(write?p.capabilities?.cookiesWrite:p.capabilities?.cookiesRead):p.capabilities?.storageState;
+    return cap?.available ?? browserMode(p)==="automation";
+  };
   const [snapshots, setSnapshots] = useState<any[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -2634,7 +2647,11 @@ function SessionsPanel({
     setBusy(path);
     try {
       const r = await api(`/profiles/${p.id}/${path}`, "POST", body);
-      notify(`${success}${r?.jobId ? ` · ${r.jobId}` : ""}`);
+      if (path.endsWith("/export") && r?.jobId) {
+        setExportJobs(prev => ({ ...prev, [path.split("/")[0]]: r.jobId }));
+      } else {
+        notify(`${success}${r?.jobId ? ` · ${r.jobId}` : ""}`);
+      }
       await load();
       return r;
     } catch (e) {
@@ -2671,10 +2688,8 @@ function SessionsPanel({
       const r = await api(`/profiles/${p.id}/${importType}/import`, "POST", {
         artifactId: artifact.id || artifact.artifactId,
         mode: d.get("mode"),
-        domains: String(d.get("domains") || "")
-          .split(/[,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        domains: String(d.get("domains")||"").trim() ? splitScope(String(d.get("domains"))) : undefined,
+        dryRun:d.has("dryRun"),
       });
       notify(`导入任务已提交：${r.jobId}。写入成功不代表账号已登录。`);
       setImportType(undefined);
@@ -2692,7 +2707,8 @@ function SessionsPanel({
           <p>选择适合的恢复范围，安全管理你的账号会话。</p>
         </div>
       </div>
-      {browserMode(p) === "vnc" && <Notice>VNC 模式不读取页面会话，Cookies 与站点状态的自动导入导出已停用。完整用户目录的文件级快照和恢复仍可使用。</Notice>}
+      {browserMode(p)==="vnc" && (p.runtimeAccess ? <RuntimePanel profile={p} onChange={setProfile} notify={notify}/> :
+        <Notice>当前镜像未提供扩展能力。完整快照和恢复仍可使用。</Notice>)}
       <div className="capability-grid">
         {(
           [
@@ -2706,7 +2722,7 @@ function SessionsPanel({
               "storage-state",
               "站点状态",
               "Cookie + localStorage + IndexedDB",
-              "Playwright storageState 格式。恢复能力依赖站点和浏览器支持，不包含完整用户目录。",
+              "兼容历史 storageState 文件。恢复能力依赖站点和浏览器支持，不包含完整用户目录。",
             ],
           ] as const
         ).map(([type, title, range, desc]) => (
@@ -2717,23 +2733,48 @@ function SessionsPanel({
             <h2>{title}</h2>
             <span className="capability-range">{range}</span>
             <p>{desc}</p>
+            {type === "cookies" && canTransfer(type) && (
+              <div className="runtime-filters">
+                <Field label="导出域名（可选）">
+                  <input
+                    placeholder={browserMode(p) === "vnc" && p.runtimeAccess?.cookieSites !== "*" ? "填写已授权的域名" : "留空导出全部站点"}
+                    value={domains} onChange={e => setDomains(e.target.value)}
+                  />
+                </Field>
+                <Field label="导出网址（可选）">
+                  <input placeholder="https://example.com/path" value={urls} onChange={e => setUrls(e.target.value)} />
+                </Field>
+                <small>多项用逗号分隔，同时填写时取交集。</small>
+              </div>
+            )}
+            {type === "storage-state" && !canTransfer(type) && (
+              <p className="muted">站点状态需要自动化模式。备份整个实例可直接使用下方的完整快照。</p>
+            )}
+            {type === "cookies" && !canTransfer(type) && (
+              <p className="muted">{p.capabilities?.cookiesRead.reason === "COOKIE_PERMISSION_DENIED"
+                ? "Cookie 访问已关闭，请检查实例授权和扩展权限。"
+                : "请确认镜像包含签名扩展且已成功连接。"}</p>
+            )}
             <div className="heading-actions">
               <Button
                 icon="download"
                 busy={busy === `${type}/export`}
-                disabled={Boolean(busy) || browserMode(p) === "vnc"}
-                onClick={() => void queue(`${type}/export`)}
+                disabled={Boolean(busy) || !canTransfer(type)}
+                onClick={() => void queue(`${type}/export`,type==="cookies"?{
+                  domains:domains.trim()?splitScope(domains):undefined,urls:urls.trim()?urls.trim().split(/(?:\s*[,，]\s*|\s+)(?=https?:)/i):undefined,
+                }:{})}
               >
                 导出
               </Button>
               <Button
                 icon="plus"
-                disabled={Boolean(busy) || browserMode(p) === "vnc"}
+                disabled={Boolean(busy) || !canTransfer(type,true)}
                 onClick={() => setImportType(type)}
               >
                 导入
               </Button>
             </div>
+            {exportJobs[type] && <ExportStatus key={exportJobs[type]} jobId={exportJobs[type]} />}
           </section>
         ))}
       </div>
@@ -2886,6 +2927,7 @@ function SessionsPanel({
             >
               <input name="domains" placeholder="example.com" />
             </Field>
+            <label className="runtime-check"><input type="checkbox" name="dryRun" />只检查文件，不写入</label>
             <Notice warning>
               只导入你有权使用的会话。导入成功仅代表数据写入，请重新核验账号登录状态。
             </Notice>
@@ -3141,8 +3183,8 @@ function UpdatesPanel({
                   >
                     {profile.chromeVersion || "尚未运行"}
                   </Info>
-                  <Info label="Playwright">
-                    {profile.playwrightVersion || "—"}
+                  <Info label="运行后端">
+                    {profile.health?.backend || profile.playwrightVersion || "—"}
                   </Info>
                   <Info label="镜像 digest">
                     <span className="mono break-word">
@@ -3403,7 +3445,7 @@ function Guide() {
               <tr>
                 <td>站点状态</td>
                 <td>Cookies、localStorage、受支持的 IndexedDB</td>
-                <td>支持 Playwright storageState 的站点会话迁移</td>
+                <td>兼容历史 storageState 文件的站点会话迁移</td>
               </tr>
               <tr>
                 <td>完整会话快照</td>

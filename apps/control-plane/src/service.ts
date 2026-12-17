@@ -25,6 +25,8 @@ import {
   type Profile,
   type Job,
 } from "@chrome-fleet/contracts";
+import { access, capabilityView, checkCookieScope, cookieSites, requireCredential } from "./runtime.js";
+import { Vision } from "./vision.js";
 import { Runner } from "./runner.js";
 import type { Config } from "./config.js";
 import type { Principal } from "./auth.js";
@@ -42,6 +44,7 @@ export class FleetService {
   platforms: Platforms;
   hostMetrics = new HostMetricsSampler();
   desktopPreviews = new DesktopPreviews(id => this.profile(id), profile => this.agent(profile, "/desktop/preview", undefined, undefined, 5000));
+  vision = new Vision(this);
   active = new Set<string>();
   starts = new Map<string, Promise<Profile>>();
   timer?: NodeJS.Timeout;
@@ -100,6 +103,8 @@ export class FleetService {
   publicProfile(p: Profile) {
     const copy: any = {
       ...p,
+      capabilities: capabilityView(p,!!this.config.llm),
+      runtimeAccess: access(p),
       browserMode: this.browserMode(p),
       googleBinding: this.google.binding(p.id),
       platformAccounts: this.platforms.accountViews(p.id),
@@ -144,8 +149,75 @@ export class FleetService {
     if (this.browserMode(p) === "vnc")
       throw new FleetError("VNC_MODE_UNSUPPORTED", "当前为纯VNC模式，此操作需要先切换到自动化模式", 409);
   }
-  private needsAutomation(kind: string) {
-    return ["automation", "proxy_test", "cookies_export", "cookies_import", "storage-state_export", "storage-state_import"].includes(kind);
+  requireRuntime(p: Profile, kind: string, payload: any) {
+    const native = this.browserMode(p) === "vnc";
+    const caps = capabilityView(p, !!this.config.llm);
+    let capability;
+    if (kind === "vision_read") capability = caps.visionRead;
+    else if (kind === "vision_run") capability = caps.visionWrite;
+    else if (!native) return;
+    else if (kind === "cookies_export" || kind === "cookies_import") {
+      capability = kind === "cookies_export" ? caps.cookiesRead : caps.cookiesWrite;
+      if (capability.available && kind === "cookies_export") checkCookieScope(p, payload);
+    } else if (
+      kind === "automation" &&
+      payload.steps?.length &&
+      payload.steps.every((step: any) =>
+        ["pages", "newPage", "switchPage", "closePage", "goto", "requireHuman"].includes(step.action),
+      )
+    )
+      capability = caps.tabs;
+    else if (["automation", "proxy_test", "storage-state_export", "storage-state_import"].includes(kind))
+      this.requireAutomation(p);
+    if (
+      kind.startsWith("vision_") &&
+      capability?.available &&
+      payload.origins.some((origin: string) => !access(p).visionOrigins.includes(origin))
+    )
+      throw new FleetError("ORIGIN_DENIED", "网站未获此实例授权", 403);
+    if (capability && !capability.available) {
+      if (capability.reason === "VNC_MODE_UNSUPPORTED") this.requireAutomation(p);
+      throw new FleetError(
+        capability.reason!,
+        capability.reason === "COOKIE_PERMISSION_DENIED"
+          ? "Cookie 访问未获授权"
+          : "实例所需能力尚未就绪，请检查扩展、模型配置及授权",
+        409,
+      );
+    }
+  }
+  async refreshRuntime(p: Profile) {
+    if (this.browserMode(p) !== "vnc" || p.archived) return p;
+    if (p.state === "running") {
+      const health = await this.agent(p, "/health");
+      if (health.browserMode !== "vnc")
+        throw new FleetError("BROWSER_MODE_MISMATCH", "浏览器运行模式不匹配", 409);
+      const current = this.profile(p.id);
+      if (
+        current.state !== "running" ||
+        current.agentUrl !== p.agentUrl ||
+        current.browserMode !== p.browserMode
+      )
+        return current;
+      current.health = health;
+      current.runtimeImage = !!health.extension;
+      return this.saveProfile(current);
+    }
+    return p;
+  }
+  checkTransfer(j: Job) {
+    if (
+      !["cookies_export", "cookies_import", "storage-state_export", "storage-state_import"].includes(j.kind)
+    )
+      return;
+    requireCredential(
+      this.db,
+      j.principal,
+      j.profileId,
+      j.kind.endsWith("_export") ? "session:read" : "session:write",
+    );
+    this.requireRuntime(this.profile(j.profileId, false), j.kind, j.payload);
+    if (this.job(j.id).cancelRequested) throw new FleetError("OPERATION_CANCELLED", "任务已取消", 409);
   }
   syncNetworkPolicy(): Promise<boolean> {
     const synchronize = async () => {
@@ -192,8 +264,6 @@ export class FleetService {
     if (c.browserMode === "vnc") c.headless = false;
     if (c.browserMode === "vnc" && c.accountAlias)
       this.google.catalogForEmail(c.accountAlias);
-    // Validate before allocating secrets, directories or an optional start job.
-    if (c.accountAlias) this.google.assertAvailable(c.accountAlias);
     this.diskCheck();
     const alternate = this.db
       .list<any>("versions")
@@ -210,6 +280,19 @@ export class FleetService {
         "请先检查并准备 Chrome for Testing 镜像，再创建该分发的实例",
         409,
       );
+    const runtime =
+      c.browserMode === "vnc"
+        ? await this.runner
+            .call(
+              "/images/runtime",
+              { image: alternate?.imageDigest || alternate?.image || this.config.defaultImage },
+              "POST",
+              3000,
+            )
+            .catch(() => undefined)
+        : undefined;
+    // Keep account reservation and persistence synchronous after image discovery.
+    if (c.accountAlias) this.google.assertAvailable(c.accountAlias);
     const pid = id("cf"),
       password = c.vncSecretRef
         ? this.vault.get<string>(c.vncSecretRef)
@@ -229,7 +312,7 @@ export class FleetService {
       image: alternate?.image || this.config.defaultImage,
       imageDigest: alternate?.imageDigest || null,
       chromeVersion: null,
-      playwrightVersion: "1.64.1",
+      playwrightVersion: null,
       proxy: undefined,
       remoteDesktop: {
         passwordConfigured: true,
@@ -243,6 +326,7 @@ export class FleetService {
       lastActivityAt: now(),
       lastError: null,
     };
+    p.runtimeImage=runtime?.extension===true;
     delete p.start;
     delete p.vncPassword;
     delete p.accountAlias;
@@ -420,7 +504,7 @@ export class FleetService {
     if (kind === "accounts_check") throw new FleetError("ACCOUNT_CHECK_REMOVED", "主动账号检测已移除，请在实例详情人工确认登录", 410);
     if (profileId !== "system") {
       const profile = this.profile(profileId, false);
-      if (this.needsAutomation(kind)) this.requireAutomation(profile);
+      this.requireRuntime(profile,kind,payload);
     }
     const j: Job = {
       id: id("job"),
@@ -456,8 +540,26 @@ export class FleetService {
   ): Promise<any> {
     if (["/accounts/check", "/accounts/google-identity", "/accounts/google-login", "/accounts/google-autofill", "/accounts/open-login"].includes(path))
       throw new FleetError("ACCOUNT_CHECK_REMOVED", "自动访问和识别账号的功能已移除，请在桌面登录后人工确认", 410);
-    if (this.browserMode(p) === "vnc" && !["/health", "/fence", "/shutdown", "/cancel", "/vnc/reload", "/desktop/clipboard", "/desktop/preview"].includes(path))
-      this.requireAutomation(p);
+    if (
+      this.browserMode(p) === "vnc" &&
+      ![
+        "/health",
+        "/fence",
+        "/shutdown",
+        "/cancel",
+        "/vnc/reload",
+        "/desktop/clipboard",
+        "/desktop/preview",
+      ].includes(path)
+    ) {
+      if (
+        !p.health?.extension ||
+        !["/cookies/export", "/cookies/import", "/execute", "/desktop/observe", "/desktop/step"].includes(
+          path,
+        )
+      )
+        this.requireAutomation(p);
+    }
     if (path === "/health") timeout = Math.min(timeout, 5000);
     const root = p.agentUrl;
     if (!root) throw new FleetError("AGENT_NOT_READY", "浏览器尚未就绪", 409);
@@ -535,7 +637,7 @@ export class FleetService {
         "实例已停止，请手动启动或解除暂停自动唤起",
         409,
       );
-    if (p.pendingImage && this.browserMode(p) === "automation" && !this.db.get("browser-mode-transitions", pid)) {
+    if (p.pendingImage && (this.browserMode(p) === "automation" || p.pendingImage.extension === true) && !this.db.get("browser-mode-transitions", pid)) {
       await this.applyPending(p, token!);
       p = this.profile(pid);
     }
@@ -566,7 +668,7 @@ export class FleetService {
       for (let i = 0; i < 90; i++) {
         try {
           health = await this.agent(p, "/health");
-          if (health.ready === false || health.status === "starting")
+          if (health.ready === false || health.status === "starting" || (health.extension && !health.extension.ready && i < 7))
             throw new Error();
           break;
         } catch (e) {
@@ -578,7 +680,7 @@ export class FleetService {
         throw new FleetError("BROWSER_MODE_MISMATCH", "浏览器实际运行模式与实例配置不符，请更新镜像后重试", 409);
       if (token !== undefined) {
         await this.agent(p, "/fence", { token });
-        if (this.browserMode(p) === "automation")
+        if (this.browserMode(p) === "automation" && !health.backend)
           await this.agent(p, "/cookies/export", {}, token);
       }
       p.state = "running";
@@ -592,8 +694,11 @@ export class FleetService {
           "候选镜像实际版本不匹配，已停止升级",
           409,
         );
-      p.playwrightVersion = health?.playwrightVersion || "1.64.1";
+      if (p.upgradeSnapshotId && p.runtimeImage && this.browserMode(p) === "vnc" && !health.extension?.ready)
+        throw new FleetError("EXTENSION_UNAVAILABLE", "候选镜像的扩展未就绪", 409);
+      p.playwrightVersion = health?.playwrightVersion || null;
       p.health = health;
+      if(this.browserMode(p)==="vnc") p.runtimeImage=!!health.extension;
       p.lastError = null;
       p.lastActivityAt = now();
       if (p.proxy) p.proxy.appliedVersion = p.proxy.version;
@@ -689,6 +794,7 @@ export class FleetService {
     let p = this.profile(pid, false);
     if (this.db.list<Job>("jobs").some(job => job.profileId === pid && job.kind === "browser_mode" && ["queued", "running"].includes(job.status)))
       throw new FleetError("PROFILE_BUSY", "浏览器正在切换模式，请完成后重新打开桌面", 409);
+    await this.vision.takeover(pid);
     const existing = this.db
       .list<any>("manual-sessions")
       .find(
@@ -787,10 +893,14 @@ export class FleetService {
       encrypted: true,
     });
   }
+  artifactMeta(aid:string) {
+    const a=this.db.get<any>("artifacts",aid);
+    if(!a)throw new FleetError("ARTIFACT_NOT_FOUND","文件不存在",404);
+    return a;
+  }
   readArtifact(aid: string) {
-    const a = this.db.get<any>("artifacts", aid);
-    if (!a || Date.parse(a.expiresAt) < Date.now())
-      throw new FleetError("ARTIFACT_NOT_FOUND", "文件不存在或已过期", 404);
+    const a = this.artifactMeta(aid);
+    if (!(Date.parse(a.expiresAt) > Date.now())) throw new FleetError("ARTIFACT_EXPIRED", "文件已过期", 410);
     return {
       meta: a,
       data: this.vault.decrypt(
@@ -833,6 +943,7 @@ export class FleetService {
         formatVersion: 1,
         image: p.image,
         imageDigest: p.imageDigest,
+        runtimeImage:p.runtimeImage,
         chromeVersion: p.chromeVersion,
         uid: 1000,
         gid: 1000,
@@ -920,6 +1031,8 @@ export class FleetService {
       renameSync(staging, state);
       p.image = s.image;
       p.imageDigest = s.imageDigest;
+      p.runtimeImage = s.runtimeImage ?? false;
+      p.health = null;
       p.chromeVersion = s.chromeVersion;
       p.keyringSecretRef = s.keyringSecretRef;
       p.pendingImage = null;
@@ -968,6 +1081,7 @@ export class FleetService {
     delete p.pendingImage;
     p.image = pending.image;
     p.imageDigest = pending.imageDigest;
+    p.runtimeImage = !!pending.extension;
     p.upgradeSnapshotId = snap.id;
     p.upgradeUpdateId = pending.updateId;
     p.upgradeExpectedVersion = pending.version;
@@ -975,6 +1089,8 @@ export class FleetService {
     this.saveProfile(p);
   }
   async reconcile() {
+    // Frame capabilities live in memory. Never resume a control lease after restart.
+    this.db.db.exec("UPDATE leases SET owner=NULL,expires_at=0 WHERE owner GLOB 'control_*' OR owner GLOB 'observe_*'");
     // Interrupted mode switches keep the current on-disk state. Restoring the
     // pre-switch backup here could erase a login completed by the human.
     for (const transition of this.db.list<any>("browser-mode-transitions")) {
@@ -1055,7 +1171,7 @@ export class FleetService {
         ) {
           try {
             const p = this.profile(r.profileId);
-            await this.runner.call(`/profiles/${p.id}/stop`, { force: true });
+            await this.runner.call(`/profiles/${p.id}/stop`, { force: this.browserMode(p)!=="vnc" });
             p.state = "stopped";
             this.saveProfile(p);
             await this.restore(p.id, r.snapshotId);
@@ -1084,6 +1200,10 @@ export class FleetService {
           p.state = "running";
           p.agentUrl = s.agentUrl || p.agentUrl;
           p.desktopUrl = s.desktopUrl || p.desktopUrl;
+          if (this.browserMode(p) === "vnc") {
+            p.health = await this.agent(p, "/health");
+            p.runtimeImage = !!p.health.extension;
+          }
         } else p.state = "stopped";
         this.saveProfile(p);
       } catch {
@@ -1103,7 +1223,8 @@ export class FleetService {
     for (const a of this.db.list<any>("artifacts"))
       if (Date.parse(a.expiresAt) < Date.now()) {
         rmSync(join(this.config.root, "artifacts", a.id), { force: true });
-        this.db.delete("artifacts", a.id);
+        // Keep a bounded tombstone so an expired download is distinguishable from a bad ID.
+        if(Date.parse(a.expiresAt)+7*86400000<Date.now()) this.db.delete("artifacts", a.id);
       }
     for (const a of this.db.list<any>("audit"))
       if (Date.now() - Date.parse(a.at) > this.config.retentionDays * 86400000)
@@ -1181,6 +1302,7 @@ export class FleetService {
   async tick() {
     if (this.maintenance || this.ticking) return;
     this.ticking = true;
+    this.vision.expire();
     try {
       if (Date.now() - this.lastHousekeeping > 60000) {
         this.lastHousekeeping = Date.now();
@@ -1342,7 +1464,8 @@ export class FleetService {
       }
       if (j.profileId !== "system") {
         const p = this.profile(j.profileId);
-        if (this.needsAutomation(j.kind)) this.requireAutomation(p);
+        this.checkTransfer(j);
+        this.requireRuntime(p,j.kind,j.payload);
         if (p.state === "running") await this.agent(p, "/fence", { token });
       }
       switch (j.kind) {
@@ -1449,18 +1572,24 @@ export class FleetService {
           }
           break;
         }
+        case "vision_read":
+        case "vision_run":
+          result=await this.vision.run(j,token);
+          break;
         case "automation":
           result = await this.runAutomation(j, token);
           break;
         case "cookies_export":
         case "storage-state_export": {
-          const p = await this.ensureStart(j.profileId, false, token),
-            out = await this.agent(
+          const p = await this.ensureStart(j.profileId, false, token);
+          this.checkTransfer(j);
+          const out = await this.agent(
               p,
               `/${j.kind.startsWith("cookies") ? "cookies" : "storage-state"}/export`,
-              j.payload,
+              this.browserMode(p)==="vnc"?{...j.payload,task:j.id,scope:cookieSites(p)}:j.payload,
               token,
             );
+          this.checkTransfer(j);
           const a = await this.artifact(
             p.id,
             j.kind.startsWith("cookies") ? "cookies" : "storage-state",
@@ -1489,14 +1618,15 @@ export class FleetService {
         }
         case "cookies_import":
         case "storage-state_import": {
-          const p = await this.ensureStart(j.profileId, false, token),
-            a = this.readArtifact(j.payload.artifactId);
-          if (a.meta.profileId !== p.id)
+          const p = await this.ensureStart(j.profileId, false, token);
+          this.checkTransfer(j);
+          if (this.artifactMeta(j.payload.artifactId).profileId !== p.id)
             throw new FleetError(
               "ARTIFACT_PROFILE_MISMATCH",
               "导入文件不属于目标实例",
               403,
             );
+          const a=this.readArtifact(j.payload.artifactId);
           let document;
           try {
             document = JSON.parse(a.data.toString());
@@ -1508,13 +1638,14 @@ export class FleetService {
             `/${j.kind.startsWith("cookies") ? "cookies" : "storage-state"}/import`,
             {
               document,
+              ...(this.browserMode(p)==="vnc"?{task:j.id,scope:cookieSites(p)}:{}),
               mode: j.payload.mode || "merge",
               domains: j.payload.domains,
               dryRun: j.payload.dryRun,
             },
             token,
           );
-          for (const a of this.db
+          if(!j.payload.dryRun) for (const a of this.db
             .list<any>("accounts")
             .filter((a) => a.profileId === p.id)) {
             a.authState = "unknown";
@@ -1570,7 +1701,8 @@ export class FleetService {
         return;
       }
       j.status = current.cancelRequested ? "cancelled" : "succeeded";
-      j.result = result;
+      if(!current.cancelRequested) j.result = result;
+      else delete j.visionResultRef;
       j.progress = 100;
       j.finishedAt = now();
       this.saveJob(j);
@@ -1579,7 +1711,7 @@ export class FleetService {
     } catch (e) {
       const current = this.job(j.id);
       j.status =
-        leaseLost ||
+        leaseLost || (e instanceof FleetError && (e.details as any)?.outcomeUnknown) ||
         ["AGENT_CONNECTION_LOST", "RUNNER_UNAVAILABLE"].includes(
           (e as any).code,
         )
@@ -1591,6 +1723,7 @@ export class FleetService {
               : "failed";
       j.error = {
         code: (e as any).code || "OPERATION_FAILED",
+        ...(e instanceof FleetError && ["COOKIE_IMPORT_FAILED","STORAGE_IMPORT_FAILED"].includes(e.code)?{details:e.details}:{}),
         message:
           e instanceof FleetError ? e.message : "操作失败，请查看系统诊断",
       };
@@ -1620,11 +1753,19 @@ export class FleetService {
       }
     }
     const p = await this.ensureStart(j.profileId, false, token);
+    const backend = p.health?.backend || (this.browserMode(p) === "vnc" ? "native" : "legacy");
+    if (j.backend && j.backend !== backend)
+      throw new FleetError("BACKEND_CHANGED", "恢复任务时浏览器后端已变化，请核对已执行的步骤", 409);
+    j.backend = backend;
     const results: any[] = [...(j.result?.results || [])];
     const started = Date.now() - (j.activeElapsedMs || 0);
     for (let i = j.completedSteps || 0; i < j.payload.steps.length; i++) {
       const current = this.job(j.id);
       if (current.cancelRequested) break;
+      if (this.browserMode(p) === "vnc") {
+        requireCredential(this.db, j.principal, p.id, "automate");
+        this.requireRuntime(p, j.kind, j.payload);
+      }
       if (Date.now() - started > j.payload.timeoutMs)
         throw new FleetError("TASK_TIMEOUT", "任务已超时", 408);
       const step = { ...j.payload.steps[i] };
@@ -1644,13 +1785,14 @@ export class FleetService {
         return { waitingForHuman: true };
       }
       if (step.artifactId) {
-        const a = this.readArtifact(step.artifactId);
-        if (a.meta.profileId !== p.id)
+        const meta=this.artifactMeta(step.artifactId);
+        if (meta.profileId !== p.id || ["cookies","storage-state","import"].includes(meta.type))
           throw new FleetError(
             "ARTIFACT_PROFILE_MISMATCH",
             "上传文件不属于目标实例",
             403,
           );
+        const a=this.readArtifact(step.artifactId);
         step.base64 = a.data.toString("base64");
         step.fileName = "upload";
         step.mimeType = a.meta.mimeType;
@@ -1661,6 +1803,7 @@ export class FleetService {
         p,
         "/execute",
         {
+          ...(this.browserMode(p)==="vnc"?{task:j.id}:{}),
           steps: [step],
           timeoutMs: Math.min(
             j.payload.timeoutMs - (Date.now() - started),
@@ -1684,6 +1827,7 @@ export class FleetService {
         );
         results.push({ artifactId: artifact.id, type: artifact.type });
       }
+      j.cancelRequested=this.job(j.id).cancelRequested;
       results.push(...(out.results || []));
       if (resultKey)
         results.push({ resultKey, value: out.results?.[0]?.result });
@@ -1837,7 +1981,7 @@ export class FleetService {
       };
       run.profiles.push(r);
       this.db.set("updates", uid, run);
-      if (this.browserMode(p) === "vnc") {
+      if (this.browserMode(p) === "vnc" && (!v.validation?.checks?.extension || !payload.profileIds?.includes(p.id))) {
         r.phase = "deferred";
         r.reason = "VNC_MODE_UNSUPPORTED";
         this.db.set("updates", uid, run);
@@ -1872,6 +2016,7 @@ export class FleetService {
             image: v.image,
             imageDigest: v.imageDigest,
             version: v.version,
+            extension:v.validation?.checks?.extension===true,
             updateId: uid,
           };
           this.saveProfile(p);
@@ -1890,8 +2035,11 @@ export class FleetService {
         this.db.set("updates", uid, run);
         p.image = v.image;
         p.imageDigest = v.imageDigest;
+        p.runtimeImage = v.validation?.checks?.extension===true;
         this.saveProfile(p);
         Object.assign(p, await this.ensureStart(p.id, true, token));
+        if (this.browserMode(p)==="vnc" && !p.health?.extension?.ready)
+          throw new FleetError("EXTENSION_UNAVAILABLE","候选镜像的扩展未就绪",409);
         if (p.chromeVersion !== v.version)
           throw new FleetError(
             "VERSION_MISMATCH",
@@ -1907,7 +2055,7 @@ export class FleetService {
         this.db.set("updates", uid, run);
         if (r.snapshotId) {
           try {
-            await this.runner.call(`/profiles/${p.id}/stop`, { force: true });
+            await this.runner.call(`/profiles/${p.id}/stop`, { force: this.browserMode(p)!=="vnc" });
             p.state = "stopped";
             this.saveProfile(p);
             await this.restore(p.id, r.snapshotId);

@@ -11,7 +11,7 @@ export interface NativeBrowserOptions {
   timezoneId: string;
   viewport: {width:number;height:number};
   proxyServer: string;
-  /** Internal fixture override only; the Agent never accepts a navigation URL. */
+  /** The startup URL override is only used in an isolated fixture. */
   initialUrl?: string;
 }
 export interface NativeBrowserDependencies {
@@ -85,6 +85,7 @@ export class NativeBrowser {
     try{return nativeWindowIds(await this.dependencies.run('/usr/bin/wmctrl',['-lp']),this.child.pid!);}
     catch{throw new AgentError('NATIVE_BROWSER_WINDOW_UNAVAILABLE','无法确认人工浏览器窗口状态',409);}
   }
+  async ownsWindow(id:number) {return (await this.windows()).some(win=>Number(win)===id);}
   async ready():Promise<boolean> {return this.running&&(await this.windows()).length>0;}
   private confirmExit():void {
     if(this.failed||this.child.exitCode!==0||this.child.signalCode!==null)

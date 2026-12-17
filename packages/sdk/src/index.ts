@@ -1,6 +1,28 @@
 /** Chrome Fleet REST client. No mutating request is automatically replayed. */
-import type { Platform, PlatformInput, PlatformAccount } from '@chrome-fleet/contracts';
-export type { Platform, PlatformInput, PlatformAccount } from '@chrome-fleet/contracts';
+import type {
+  Platform,
+  PlatformInput,
+  PlatformAccount,
+  RuntimeAccess,
+  Capabilities,
+  VisionRead,
+  VisionRun,
+  DesktopAction,
+  DesktopOpen,
+  DesktopFrame,
+} from '@chrome-fleet/contracts';
+export type {
+  Platform,
+  PlatformInput,
+  PlatformAccount,
+  RuntimeAccess,
+  Capabilities,
+  VisionRead,
+  VisionRun,
+  DesktopAction,
+  DesktopOpen,
+  DesktopFrame,
+} from '@chrome-fleet/contracts';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface Envelope<T> { data: T; requestId: string }
 export interface Page<T> { items: T[]; total: number; nextCursor?: string | null }
@@ -22,6 +44,7 @@ export interface BrowserProfile {
   id: string; name: string; state: ProfileState; tags?: string[];
   startupPolicy?: RuntimePolicy['startupPolicy']; archived?: boolean;
   platformAccounts?: PlatformAccount[];
+  capabilities?: Capabilities; runtimeAccess?: RuntimeAccess;
   [key: string]: unknown;
 }
 export interface CreateProfile {
@@ -32,7 +55,7 @@ export interface CreateProfile {
 }
 export interface Locator { css?: string; role?: string; name?: string; label?: string; text?: string; iframe?: string }
 export interface BrowserStep {
-  action: 'goto' | 'click' | 'fill' | 'press' | 'select' | 'waitFor' | 'extractText' | 'screenshot' | 'pages' | 'newPage' | 'switchPage' | 'assertText' | 'upload' | 'download' | 'waitPopup' | 'requireHuman';
+  action: 'goto' | 'click' | 'fill' | 'press' | 'select' | 'waitFor' | 'extractText' | 'screenshot' | 'pages' | 'newPage' | 'closePage' | 'switchPage' | 'assertText' | 'upload' | 'download' | 'waitPopup' | 'requireHuman';
   pageId?: string; locator?: Locator; url?: string; value?: string; key?: string;
   resultKey?: string; artifactId?: string; fullPage?: boolean; timeoutMs?: number;
   [key: string]: unknown;
@@ -42,7 +65,7 @@ export type JobStatus = 'queued' | 'running' | 'waiting_for_human' | 'succeeded'
 export interface Job { id: string; profileId: string; status: JobStatus; result?: unknown; error?: unknown; [key: string]: unknown }
 export interface AcceptedJob { jobId: string; [key: string]: unknown }
 export interface Artifact { id: string; profileId: string; type?: string; size?: number; [key: string]: unknown }
-export interface TransferOptions { domains?: string[]; mode?: 'merge' | 'replace' | 'replace_domains'; artifactId?: string }
+export interface TransferOptions { dryRun?: boolean; urls?: string[]; domains?: string[]; mode?: 'merge' | 'replace' | 'replace_domains'; artifactId?: string }
 export interface Pagination { limit?: number; offset?: number; search?: string; state?: string; profileId?: string; archived?: boolean }
 export interface JobFilters extends Pagination { createdFrom?: string; createdBefore?: string; cursor?: string }
 export interface JobDensity {
@@ -154,11 +177,18 @@ export class FleetClient {
       });
     }
   }
-  exportCookies(profileId: string, body: Pick<TransferOptions, 'domains'> = {}, options?: RequestOptions) { return this.transfer(profileId, 'cookies', 'export', body, options); }
+  exportCookies(profileId: string, body: Pick<TransferOptions, 'domains'|'urls'> = {}, options?: RequestOptions) { return this.transfer(profileId, 'cookies', 'export', body, options); }
   importCookies(profileId: string, body: TransferOptions & { artifactId: string }, options?: RequestOptions) { return this.transfer(profileId, 'cookies', 'import', body, options); }
   exportStorageState(profileId: string, body: Pick<TransferOptions, 'domains'> = {}, options?: RequestOptions) { return this.transfer(profileId, 'storage-state', 'export', body, options); }
   importStorageState(profileId: string, body: TransferOptions & { artifactId: string }, options?: RequestOptions) { return this.transfer(profileId, 'storage-state', 'import', body, options); }
   private transfer(profileId: string, kind: string, direction: string, body: unknown, options?: RequestOptions) { return this.data<AcceptedJob>('POST', `/api/v1/profiles/${id(profileId)}/${kind}/${direction}`, body, options); }
+  setRuntimeAccess(profileId:string,body:Partial<RuntimeAccess>) { return this.data<BrowserProfile>('PUT',`/api/v1/profiles/${id(profileId)}/runtime-access`,body); }
+  visionRead(profileId:string,body:VisionRead,options?:RequestOptions) { return this.data<AcceptedJob>('POST',`/api/v1/profiles/${id(profileId)}/vision/read`,body,options); }
+  visionRun(profileId:string,body:VisionRun,options?:RequestOptions) { return this.data<AcceptedJob>('POST',`/api/v1/profiles/${id(profileId)}/vision/run`,body,options); }
+  desktopControlOpen(profileId:string,body:DesktopOpen,options?:RequestOptions) { return this.data<{controlId:string;expiresAt:string}>('POST',`/api/v1/profiles/${id(profileId)}/desktop/control/open`,body,options); }
+  desktopObserve(profileId:string,body:{controlId:string}|{origins:string[]}) { return this.data<DesktopFrame>('POST',`/api/v1/profiles/${id(profileId)}/desktop/observe`,body); }
+  desktopStep(profileId:string,body:{controlId:string;frameId:string;action:DesktopAction},options:RequestOptions & {idempotencyKey:string}) { return this.data<{applied:true}>('POST',`/api/v1/profiles/${id(profileId)}/desktop/step`,body,options); }
+  desktopControlClose(profileId:string,controlId:string) { return this.data<{closed:true}>('POST',`/api/v1/profiles/${id(profileId)}/desktop/control/close`,{controlId}); }
   listSnapshots(profileId: string) { return this.data<Page<Record<string, unknown>>>('GET', `/api/v1/profiles/${id(profileId)}/snapshots`); }
   backupProfile(profileId: string, options?: RequestOptions) { return this.data<AcceptedJob>('POST', `/api/v1/profiles/${id(profileId)}/snapshots`, {}, options); }
   restoreProfile(profileId: string, snapshotId: string, options?: RequestOptions) { return this.data<AcceptedJob>('POST', `/api/v1/profiles/${id(profileId)}/restore`, { snapshotId }, options); }

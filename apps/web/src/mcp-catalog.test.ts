@@ -18,17 +18,19 @@ test("the user catalog matches every registered MCP tool and its actual scope", 
     await client.connect(clientTransport);
     const registered = (await client.listTools()).tools;
     const displayed = mcpGroups.flatMap((group) => group.tools);
-    assert.equal(mcpGroups.length, 6);
-    assert.equal(new Set(mcpGroups.map((group) => group.id)).size, 6);
-    assert.equal(displayed.length, 34);
-    assert.equal(new Set(displayed.map((tool) => tool.name)).size, 34);
+    assert.equal(mcpGroups.length, 7);
+    assert.equal(new Set(mcpGroups.map((group) => group.id)).size, 7);
+    assert.equal(displayed.length, 43);
+    assert.equal(new Set(displayed.map((tool) => tool.name)).size, 43);
     assert.deepEqual(
       displayed.map((tool) => tool.name).sort(),
       registered.map((tool) => tool.name).sort(),
     );
     for (const tool of registered) {
       const entry = displayed.find((item) => item.name === tool.name)!;
-      assert.deepEqual(tool._meta?.["chrome-fleet/scopes"], [entry.scope], tool.name);
+      const extra = tool.name === "vision_run" ? ["vision:read"]
+        : ["desktop_control_open", "desktop_step"].includes(tool.name) ? ["desktop:read"] : [];
+      assert.deepEqual(tool._meta?.["chrome-fleet/scopes"], [entry.scope, ...extra], tool.name);
       assert.ok(entry.description.trim().length > 0, tool.name);
     }
     assert.equal(apiCalls, 0, "tool discovery must remain independent of the control API and Chrome");
@@ -41,9 +43,9 @@ test("the user catalog matches every registered MCP tool and its actual scope", 
 test("the catalog separates VNC-safe management from automation and deferred upgrades", () => {
   const tools = new Map(mcpGroups.flatMap((group) => group.tools).map((tool) => [tool.name, tool]));
   const automationOnly = [
-    "profiles_proxy_test", "jobs_submit",
-    "browser_pages_list", "browser_navigate", "browser_click", "browser_fill", "browser_extract", "browser_screenshot",
-    "cookies_export", "cookies_import", "storage_state_export", "storage_state_import",
+    "profiles_proxy_test",
+    "browser_click", "browser_fill", "browser_extract", "browser_screenshot",
+    "storage_state_export", "storage_state_import",
   ];
   assert.deepEqual(
     [...tools.values()].filter((tool) => tool.mode === "automation").map((tool) => tool.name).sort(),

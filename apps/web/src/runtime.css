@@ -1,0 +1,56 @@
+.runtime-panel {
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.runtime-panel .panel-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+.runtime-options,
+.runtime-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+.runtime-result {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.runtime-options small {
+  color: #677086;
+}
+.runtime-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.runtime-check input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.runtime-filters {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px 14px;
+  margin-bottom: 16px;
+}
+.runtime-filters .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+.runtime-filters small {
+  grid-column: 1 / -1;
+  color: #677086;
+}
+.runtime-filters input {
+  width: 100%;
+}
