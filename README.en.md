@@ -30,97 +30,113 @@
   <a href="#license-and-third-party-notices">License</a>
 </p>
 
-**Chrome Fleet is a self-hosted browser workspace.** Keep a separate Chrome environment for each account, and manage accounts, proxies, remote desktops and tasks in a Chinese-language dashboard. Use the [Chrome Fleet Skill](#install-the-chrome-fleet-skill) to deploy or connect the service from **Codex or Claude Code**. After signing in to a website and enabling automation, use natural language to select an account's browser and perform web tasks.
+**Chrome Fleet is a self-hosted browser workspace.** Each account has its own Chrome profile, proxy settings and remote desktop. Sign in yourself, then let **Codex or Claude Code** work in that browser through MCP. Your own programs can use REST or the TypeScript SDK.
 
-Account records, browser user directories and backups stay on your server. Open a desktop to work directly, or run tasks through MCP or REST and take over when a website needs login verification.
+New instances start in **regular Chrome (VNC)**. A signed extension handles tabs and on-demand cookie transfers. You can keep using regular Chrome after signing in. There is no third-party extension to install or file to export by hand.
 
 ## Product overview
 
-| What you want to do | What Chrome Fleet provides |
-| --- | --- |
-| Manage multiple browser environments | Separate Chrome instances, user directories, proxies and desktop passwords, with on-demand startup and idle shutdown |
-| Sign in and manage accounts | An account directory, email and password viewing/copying, Google account binding and manual login confirmation; confirmed accounts open their desktop directly |
-| Manage platforms linked to Google | Configure platform URLs, record an account ID and nickname in instance details, and confirm login manually; the account directory shows the same records |
-| Connect an AI client | A Skill that guides deployment or reuses an existing service, and registers MCP for Codex / Claude Code |
-| Let AI use a specific account | MCP tools select an instance to navigate, click, fill forms, extract text, take screenshots and run multi-step tasks |
-| Take over a browser at any time | Desktop previews on cards, in-page desktop tabs and fullscreen; minimizing preserves takeover sessions, with optional new windows and bidirectional UTF-8 clipboard support |
-| Monitor activity and resource use | Host and per-instance CPU and memory metrics, task progress, results and history |
-| Preserve and restore sessions | Encrypted session exports, full snapshots taken while stopped, backups before upgrades, and rollback using paired images and snapshots |
+[![Chrome instance cards with desktop previews, account status, manual session timers, CPU and memory usage](docs/images/screenshots/en/browser-workspace.png)](docs/images/screenshots/en/browser-workspace.png)
 
-[![Browser workspace: desktop previews, host resources, instance status and manual sessions](docs/images/screenshots/en/browser-workspace.png)](docs/images/screenshots/en/browser-workspace.png)
+Click a preview to enter the desktop or the instance name to open its details. Check the capture time on each preview. A stopped instance may still show its last frame.
 
-*Cards show the latest desktop frame, sample time and resource use. Open desktops remain accessible from the tabs above the workspace.*
+| Task | Where to start | Requirements |
+| --- | --- | --- |
+| Sign in, register or complete verification | Accounts → Create or link an instance → Desktop | Use regular Chrome and complete these steps yourself |
+| Open, switch or close tabs | MCP or REST jobs | Both modes. Tab access is on by default in regular Chrome |
+| Export or restore cookies | Sessions & backups, MCP or REST | All sites by default in regular Chrome. Callers still need session permissions |
+| Read the screen or fill a form using a goal | Sessions & backups → Local vision | Regular Chrome, an Ollama endpoint and an approved origin |
+| Let an external client see or interact with a page | MCP or REST desktop tools | Regular Chrome with separate view and control permissions, both off by default |
+| Click by selector, extract text, take a page screenshot or transfer site storage | Instance settings → Browser mode | Automation mode |
+| Back up a profile or roll back an update | Sessions & backups or Browser updates | Both modes support encrypted snapshots after a clean shutdown |
 
 ### Ask your agent to install it
 
-Copy this prompt into Codex or Claude Code to install the Skill:
+Paste this request into Codex or Claude Code. Use just the first two paragraphs to install the Skill alone. Replace `fleet-host` with your SSH alias or use “this machine” on a local Linux host.
 
 ```text
-Install the Chrome Fleet Skill for the AI client I am currently using.
-Repository: https://github.com/Scisaga/chrome-fleet
-Skill directory: skills/chrome-fleet
+Install skills/chrome-fleet from https://github.com/Scisaga/chrome-fleet.
+Read its SKILL.md and references/setup.md first. Check Python 3.10+ and the current client CLI.
 
-Read SKILL.md and references/setup.md in that directory first. Check that Python 3.10+
-and the current client's CLI are available. Use the bundled scripts/fleet_skill.py install
-command to install the Skill for my current user, then use the installed copy for further steps.
-Tell me where it was installed and what information is still needed to connect the MCP service.
+Run the bundled scripts/fleet_skill.py install for my user. Use the installed copy
+from then on. Tell me where it is and what you need to connect to MCP.
+
+Reuse the service on SSH host fleet-host. For a new installation, follow “Deployment
+and quick start” in the current README to deploy the current source. Register MCP with
+the installed Skill and verify the connection. Report the dashboard URL, whether I need
+to reload my client and which operations the target instance supports.
 ```
 
-To deploy or connect the service as well, append the following. Replace `fleet-host` with a configured SSH host alias; for a local Linux deployment, change the target to "this machine".
-
-```text
-Also connect Chrome Fleet on the SSH host fleet-host. Reuse an existing service if available;
-otherwise, perform an initial deployment following the project's instructions.
-Use the installed Skill to register MCP for my current client and verify the connection.
-Tell me whether I need to reload the session, and provide the management interface URL.
-```
-
-See [Install the Chrome Fleet Skill](#install-the-chrome-fleet-skill) for commands and platform requirements. Once connected, try: "Use the browser associated with sales@example.test to open https://example.com and extract the title."
+The [Skill setup commands](#install-the-chrome-fleet-skill) can connect to an existing service. A fresh installation using `setup` alone pins the service to `7f0d207`, which predates the runtime migration. To use the extension and vision features described here, [deploy the current source](#deployment-and-quick-start) first. See [per-instance upgrades](docs/operations.md#浏览器运行组件发布) for existing installations.
 
 ## Screenshots
 
-These English documentation previews use the actual frontend with localized demo labels and synthetic data, including the desktop contents. The deployed dashboard currently uses Chinese. Passwords remain masked. Click an image to view it at full size.
+These previews use the current frontend with English labels translated for the documentation. The dashboard ships in Chinese. Accounts, sites, jobs and desktop contents are synthetic. Passwords stay masked. Click an image for the full view.
 
 ### In-page desktops and card previews
 
-Select a card’s preview to open its VNC desktop. This reuses an active session or starts the instance if it is stopped. Select the instance name to view details, start, stop, restart or configure the instance. Switch open desktops with the tabs and use the toolbar for the clipboard, fullscreen or **Back to cards**. Minimizing or navigating to another management page preserves manual control until you end it or the session expires. The three most recently used desktops keep their connections. Other tabs reconnect when selected.
+Switch among desktop tabs, enter fullscreen or use the two-way clipboard. The three most recent desktops stay connected. Older tabs reconnect when selected. **Back to cards keeps the manual session open.** Choose **More → End manual control** in the desktop toolbar to release the instance for queued jobs.
 
-[![In-page desktop workspace: desktop tabs, connection status, session countdown, clipboard and minimize controls](docs/images/screenshots/en/desktop-workspace.png)](docs/images/screenshots/en/desktop-workspace.png)
+[![Two open desktop tabs with clipboard, back to cards and fullscreen controls](docs/images/screenshots/en/desktop-workspace.png)](docs/images/screenshots/en/desktop-workspace.png)
 
-New browser images sample visible running cards every five seconds. Stopped instances retain the last frame and its sample time. With an older image, open its desktop first: the page creates previews from an existing, authorized VNC connection and can restore it in read-only mode after a refresh. The session keeps its original expiry time. Previews stay in memory. See [Manual sessions and desktop previews](docs/session-recovery.md#人工接管信息) for details.
+### Sessions and backups
+
+Open **Sessions & backups** and check the extension connection, version and site access. The two filters in this example export cookies that match both the domain and URL. The separate **Site storage** controls require automation mode. A full snapshot covers the entire profile.
+
+[![Connected Chrome extension, cookie export filters, disabled site storage actions and a full snapshot](docs/images/screenshots/en/session-transfer.png)](docs/images/screenshots/en/session-transfer.png)
+
+### Instance access and vision tasks
+
+The new image allows cookie reads and writes for all sites and enables tab management by default. While the instance is idle, an administrator can open **Instance access** and replace `*` with comma-separated domains to restrict cookie access. Clear the field to disable it. This example also lets the local model filter a catalog at `https://catalog.example.test` and preview the results. External clients have no screen access. Set the allowed actions, input and step limit, then check the result against your success criteria.
+
+<p align="center">
+  <a href="docs/images/screenshots/en/runtime-access.png"><img src="docs/images/screenshots/en/runtime-access.png" width="47%" alt="Instance access with one origin enabled for the local model and external permissions off" /></a>
+  <a href="docs/images/screenshots/en/vision-task.png"><img src="docs/images/screenshots/en/vision-task.png" width="47%" alt="Vision task limited to clicks, text entry and eight steps to preview desk lamps" /></a>
+</p>
+
+<details>
+<summary>View accounts, linked platforms and sign-in confirmation</summary>
 
 ### Account management
 
-View account emails, recovery emails, associated instances and login confirmation status. Confirmed accounts show an **Open desktop** action; accounts awaiting confirmation retain their login action. After confirmation, the confirmation action becomes **Update login confirmation** to refresh the record and timestamp after checking the account again.
+Add accounts, inspect bindings and expand linked platforms. You can create a Chrome instance from an unbound account. Adding a record does not sign in to the website.
 
-[![Account management: sample emails, password viewing, login status and desktop actions](docs/images/screenshots/en/account-directory.png)](docs/images/screenshots/en/account-directory.png)
+[![Accounts with confirmed and pending bindings and one account ready for a new instance](docs/images/screenshots/en/account-directory.png)](docs/images/screenshots/en/account-directory.png)
 
-### Task center
+### Platforms
 
-Inspect task states, hourly task distribution and execution records. Filter by time range and open a task to review its progress and results.
+Set the home, account settings and sign-in URLs for each platform. Record the platform account ID and nickname under **Account status** on the instance.
 
-[![Task center: activity timeline, filters and execution history](docs/images/screenshots/en/task-center.png)](docs/images/screenshots/en/task-center.png)
-
-<details>
-<summary>More screenshots: account login, instance settings and browser updates</summary>
+[![Example URLs and enabled status for Google, GitHub, Bilibili and X](docs/images/screenshots/en/platforms.png)](docs/images/screenshots/en/platforms.png)
 
 ### Account binding and login confirmation
 
-View and copy the bound account's email and password, open its desktop to sign in, then save a manual confirmation. Enable automation separately in instance settings when needed.
+After signing in and checking the account in regular Chrome, choose **Confirm signed in**. This saves your manual confirmation and leaves the browser mode and desktop session unchanged.
 
-[![Account status: account binding, email copying, masked password and manual login confirmation](docs/images/screenshots/en/account-login.png)](docs/images/screenshots/en/account-login.png)
+[![Google account binding and separate confirmation controls for Google and a linked platform](docs/images/screenshots/en/account-login.png)](docs/images/screenshots/en/account-login.png)
+
+</details>
+
+<details>
+<summary>View instance settings, task history and controlled updates</summary>
 
 ### Instance settings
 
-Configure each instance's browser mode, startup policy, resources and network proxy, and view or manage its desktop password.
+Adjust startup, the VNC password, proxy and browser mode. Idle shutdown only applies in automation mode. Stop regular Chrome manually. Switching modes closes Chrome cleanly, creates an encrypted recovery point and restarts with the same profile.
 
-[![Instance settings: browser mode, startup policy, resources and proxy configuration](docs/images/screenshots/en/instance-settings.png)](docs/images/screenshots/en/instance-settings.png)
+[![Regular Chrome mode, startup policy, desktop password and instance proxy](docs/images/screenshots/en/instance-settings.png)](docs/images/screenshots/en/instance-settings.png)
+
+### Task center
+
+Filter by date or instance and open a job to inspect its result or find out why it needs human attention. If the outcome is unknown, check the page before trying again.
+
+[![Hourly activity over a week with a screen read in progress and a job awaiting human attention](docs/images/screenshots/en/task-center.png)](docs/images/screenshots/en/task-center.png)
 
 ### Controlled browser updates
 
-Validate a candidate version, back up the instances, then upgrade them one at a time. Review each instance's result and roll back using its paired recovery point when needed.
+The platform page shows policies and validated versions. Fleet-wide updates skip regular Chrome (VNC). Choose **Browser updates** on the target instance to upgrade it. Rollback pairs the previous image with its pre-upgrade snapshot.
 
-[![Browser updates: platform policy, available versions and recovery records](docs/images/screenshots/en/browser-updates.png)](docs/images/screenshots/en/browser-updates.png)
+[![Maintenance window, validated browser versions and recovery controls](docs/images/screenshots/en/browser-updates.png)](docs/images/screenshots/en/browser-updates.png)
 
 </details>
 
@@ -132,71 +148,69 @@ You need **Linux x86_64, Docker Engine (rootful), Docker Compose and Python 3**.
 git clone https://github.com/Scisaga/chrome-fleet.git
 cd chrome-fleet
 sudo ./scripts/fleet init
+```
+
+The first `init` creates `.env` and a separate data directory. Review `.env` in the repository root before the first build. If the Google repository no longer carries the template's `CHROME_VERSION`, follow the [image build guide](docker/browser/README.md) to select an available exact version. For optional local vision, set `LLM_URL` and the other [model settings](docs/browser-runtime.md#内网模型与外部控制). Tab management and cookie transfers work without a model.
+
+To access the service from another device, configure `FLEET_BIND_ADDRESS`, `FLEET_PUBLIC_URL` and `FLEET_ALLOWED_ORIGINS` in `.env` after initialization and before starting the service. See [Deployment and operations](docs/operations.md) for configuration, HTTPS, firewall restoration after reboot and troubleshooting.
+
+```bash
 sudo ./scripts/fleet firewall
 docker compose --profile build build
 docker compose up -d
 sudo ./scripts/fleet doctor
 ```
 
-The first `init` creates `.env` and a separate data directory. The default management URL is **http://127.0.0.1:8080**, and the data directory is `/var/lib/chrome-fleet`.
+The default management URL is **http://127.0.0.1:8080**, and the data directory is `/var/lib/chrome-fleet`.
 
-For the first login, use the **platform token file** whose path is printed during initialization. Its default location is:
-
-```text
-/var/lib/chrome-fleet/secrets/admin-token
-```
-
-Read this file locally on the server and enter the token on the login page. If you change `FLEET_DATA_ROOT`, the token path changes accordingly.
-
-To access the service from another device, configure `FLEET_BIND_ADDRESS`, `FLEET_PUBLIC_URL` and `FLEET_ALLOWED_ORIGINS` in `.env` after initialization and before starting the service. See [Deployment and operations](docs/operations.md) for configuration, HTTPS, firewall restoration after reboot and troubleshooting.
+Initialization prints the path to the **platform token file**, which defaults to `/var/lib/chrome-fleet/secrets/admin-token`. Read it locally on the server and enter the token on the login page. If you change `FLEET_DATA_ROOT`, the token path changes accordingly.
 
 ### Start with your first account
 
-1. In account management, add an existing account's email, password and optional recovery email.
-2. Choose **Create Chrome instance** on that account's row, then configure its name, proxy and resources.
-3. New instances use regular Chrome / VNC mode by default. Open the Google login desktop and complete sign-in and verification manually.
-4. Return to account status or account management and choose **Confirm logged in**. The system saves a manual record while preserving the browser mode and desktop session. Switch to automation separately in instance settings when needed; Google may require login verification again.
-5. For daily use, choose **Open desktop**, or submit web tasks to this instance through MCP.
+1. In **Accounts**, add an existing account's email, password and optional recovery email. Create or link a Chrome instance from that row.
+2. Check that the instance runs **VNC · Regular Chrome**. For an older instance in automation mode, switch back under **Settings → Browser mode** before opening the sign-in desktop.
+3. Complete sign-in, CAPTCHAs and two-factor verification yourself. Check the email, then choose **Confirm signed in** under **Account status**. This records your confirmation. The website may require verification again.
+4. Choose **More → End manual control** on the desktop toolbar and check the extension connection under **Sessions & backups**. You can now use MCP to manage tabs or [export cookies automatically](#automatic-cookie-export). Switch to automation mode separately if you need selectors.
 
-Account binding, manual confirmation and the website's actual login state are recorded separately. Initial login, CAPTCHAs and two-factor authentication require human interaction. Preserving the user directory does not guarantee that a website will never ask you to sign in again. See [Account login and session recovery](docs/session-recovery.md#google-人工登录与实例绑定) for details.
-
-For platform accounts first created through Google, configure the URLs in platform management, then register and manually confirm the account in the instance's account status tab. See [Linked platforms and manual confirmation](docs/session-recovery.md#google-关联平台与人工确认) for Bilibili, GitHub and X URL examples and instructions.
+For accounts created through Google on other platforms, configure the URLs under **Platforms**, then record and confirm each account under **Account status**. See [Account login and session recovery](docs/session-recovery.md#google-人工登录与实例绑定) and [Linked platforms](docs/session-recovery.md#google-关联平台与人工确认).
 
 ## Browser automation with MCP
 
-MCP is built into the management service. With Streamable HTTP, connect directly using the settings below; no extra MCP process is needed. The Skill uses a stdio bridge to the same service, supports SSH hosts and keeps the token on the server.
+The control service includes MCP. Connect over **Streamable HTTP** to `http://127.0.0.1:8080/mcp` or append `/mcp` to your dashboard URL. Both localhost and LAN connections require `Authorization: Bearer <platform-access-token>`. Give each client a token restricted to the required instances and operations. Users signed in with the initial admin token can briefly reveal and copy it on the **MCP** page.
 
-| Setting | Value |
-| --- | --- |
-| Transport | Streamable HTTP |
-| Server URL | `http://127.0.0.1:8080/mcp`; for remote deployments, use the actual management URL followed by `/mcp` |
-| Authentication | Bearer Token |
-| Token | The platform access token used for the management interface, or a separate token restricted to specific instances and scopes |
+Open **MCP** in the sidebar to copy the URL, search **43 tools in 7 categories** and select an instance to check its capabilities and required permissions. The [Skill](#install-the-chrome-fleet-skill) also offers a stdio bridge to the same service. For SSH targets the token stays on the server.
 
-MCP requires a token on both localhost and the LAN. If you signed in with the initial admin token, you can reveal and copy it on the **MCP** page. If your client accepts request headers, set `Authorization: Bearer <platform-access-token>`.
-
-The **MCP** page in the dashboard sidebar lets you copy the server URL and search **43 tools across 7 categories**, with descriptions and required permissions.
-
-[![MCP integration: server URL, authentication information and tool directory](docs/images/screenshots/en/mcp-integration.png)](docs/images/screenshots/en/mcp-integration.png)
+[![MCP endpoint, masked token, instance selector and tool catalog](docs/images/screenshots/en/mcp-integration.png)](docs/images/screenshots/en/mcp-integration.png)
 
 ### Select a browser by account
 
-Once connected, ask your AI client:
+> Find the Chrome instance for research@example.test. Open https://example.com in a new tab, wait for the job to finish and list the tabs. Only use that account's instance.
 
-> Find the Chrome instance associated with sales@example.test, open https://example.com and extract the page title. Operate only that account's instance and return the result when finished.
+1. Page through `profiles_list`, comparing `googleBinding.email` or `accounts[].expectedIdentity`. Continue only with a unique match.
+2. Check `profileId`, `browserMode` and `capabilities.tabs` with `profiles_get`. Regular Chrome with the new extension supports this request.
+3. Call `browser_page_open` and poll `jobs_get` with the returned `jobId` until the job succeeds. Submit `browser_pages_list` and fetch the second result. Tab operations require `automate` and job queries require `read`.
 
-The corresponding tool flow is:
+### Automatic cookie export
 
-1. Page through `profiles_list` and match the account using `googleBinding.email` or `accounts[].expectedIdentity`.
-2. Use `profiles_get` to confirm the target `profileId`, browser mode and account record.
-3. Use single-step tools such as `browser_navigate`, `browser_click`, `browser_fill` and `browser_extract`, or submit multiple steps with `jobs_submit`.
-4. Query progress and results with `jobs_get`, using the returned `jobId`.
+An authorized client can submit an export without opening the website. This example shows the `params` of an MCP `tools/call` request. Replace the sample profile ID and filters and limit the export to the sites you need.
 
-Regular Chrome (VNC) supports tab management and automatic cookie transfers through the signed extension. Cookie access covers all sites by default and requires session permissions. Local vision and external desktop control require separate grants. Locators, page screenshots and site storage transfers require **automation mode**. See the [runtime guide](docs/browser-runtime.md). Tools keep using that instance's user directory and website sessions. If a human session is active, finish the manual work and end the takeover before continuing automation.
+```json
+{
+  "name": "cookies_export",
+  "arguments": {
+    "profileId": "cf_00000000-0000-4000-8000-000000000001",
+    "domains": ["example.test"],
+    "urls": ["https://example.test/shop"]
+  }
+}
+```
 
-### Simple example: open a page and extract its heading
+Submission requires `session:read`. Poll `jobs_get` with the returned `jobId`. Once the job succeeds, use `result.artifactId` to download the JSON file from `GET /api/v1/artifacts/{artifactId}/download`. Download also requires `read` and access to the instance. MCP omits cookie values. The server encrypts stored files. Treat the downloaded file as a credential. See the [runtime guide](docs/browser-runtime.md#自动导出-cookie) for SDK usage, site access and import validation.
 
-The following JSON is the `params` object for an MCP `tools/call` request, sent by an already connected client. You can also use the natural-language prompt above and let the AI make the calls. All IDs below are examples; replace them with values returned by the service.
+<details>
+<summary>Automation mode example · Open a page and extract its main heading</summary>
+
+This `jobs_submit` example uses a CSS selector. First verify that `browserMode` is `automation`. Replace both sample IDs with the values returned by the service.
 
 ```json
 {
@@ -212,7 +226,7 @@ The following JSON is the `params` object for an MCP `tools/call` request, sent 
 }
 ```
 
-After submission, query the returned `jobId`:
+Query progress and results using the returned `jobId`.
 
 ```json
 {
@@ -223,21 +237,24 @@ After submission, query the returned `jobId`:
 }
 ```
 
-To require a manual account confirmation before execution, add `expectedAccountId` to `jobs_submit` or a single-step browser tool. Use the target instance's `accounts[].id`. This differs from `googleBinding.accountId` in the account directory binding; the IDs are not interchangeable. If a manual confirmation is missing, the task waits for human intervention. The system does not visit account pages to verify website sessions.
+To require a manual sign-in confirmation, set `expectedAccountId` on tools that support it. Use the matching `accounts[].id` from the instance. The directory's `googleBinding.accountId` is a different ID. Without confirmation the job waits for human attention. The service does not visit the site to verify the current identity.
+
+</details>
 
 ### Common operations
 
-| Goal | Example tools |
+| Task | MCP tools |
 | --- | --- |
-| Inspect, start or stop a specific Chrome instance | `profiles_list`, `profiles_get`, `profiles_start`, `profiles_stop` |
-| Browse and interact with pages | `browser_navigate`, `browser_click`, `browser_fill`, `browser_extract`, `browser_screenshot` |
-| Run a sequence and inspect its result | `jobs_submit`, `jobs_get` |
-| Take over for verification and resume a waiting task | `manual_session_open`, `manual_session_close`, `jobs_resume` |
-| Export a session or create a recovery point | `cookies_export`, `storage_state_export`, `profiles_backup` |
+| Inspect, start or stop an instance | `profiles_list`, `profiles_get`, `profiles_start`, `profiles_stop` |
+| Manage tabs | `browser_pages_list`, `browser_page_open`, `browser_navigate`, `browser_page_switch`, `browser_page_close` |
+| Import a session or make a full backup | `cookies_import`, `storage_state_import`, `profiles_backup` |
+| Read a page or act with a local model | `vision_read`, `vision_run` |
+| Observe or control from an external client | `desktop_observe`, `desktop_control_open`, `desktop_step`, `desktop_control_close` |
+| Use locators or capture a page | `browser_click`, `browser_fill`, `browser_extract`, `browser_screenshot` |
+| Submit, inspect or resume a job | `jobs_submit`, `jobs_get`, `jobs_resume` |
+| Start or end a manual session | `manual_session_open`, `manual_session_close` |
 
-Tools enforce the token's scopes and allowed instances. Browser operations return task IDs; disconnecting MCP does not cancel submitted tasks. If an outcome is unknown, inspect the actual page before repeating an action. Enter website passwords, verification codes and two-factor authentication through the manual desktop.
-
-The current MCP integration uses Bearer authentication for local use and explicitly authorized LAN / WireGuard access. It does not yet provide a full public OAuth flow. See the [MCP guide](docs/mcp.md) for the full tool list, client code and optional stdio setup.
+Submitted jobs can continue after MCP disconnects. Check the page before repeating any action with an `outcome_unknown` result. Bearer authentication is intended for localhost and explicitly authorized LAN or WireGuard clients. Full public OAuth is unavailable. See the [MCP guide](docs/mcp.md) for permissions and client examples.
 
 ## Install the Chrome Fleet Skill
 
@@ -245,26 +262,26 @@ The [`chrome-fleet` Skill](skills/chrome-fleet/SKILL.md) covers initial deployme
 
 Prepare **Python 3.10+** and the relevant AI client's CLI. Remote use also requires OpenSSH, configured SSH keys and verified host keys. The client does not need Node.js.
 
-From a source checkout, install the Skill for `codex`, `claude` or `both`:
+Run the installer from the source checkout. Choose `codex`, `claude` or `both`.
 
 ```bash
 python3 skills/chrome-fleet/scripts/fleet_skill.py install --client codex
 ```
 
-Use the **installed copy** for setup so that MCP configuration does not depend on your source checkout. For Codex on a local Linux host:
+Use the **installed copy** for setup so that MCP configuration does not depend on your source checkout. On a local Linux host, use this command to connect Codex to a running service.
 
 ```bash
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py setup --client codex --target local
 ```
 
-For Claude Code with a remote SSH host, replace `fleet-host` with your SSH host alias:
+For Claude Code on a remote host, replace `fleet-host` with your SSH host alias.
 
 ```bash
 python3 skills/chrome-fleet/scripts/fleet_skill.py install --client claude
 python3 ~/.claude/skills/chrome-fleet/scripts/fleet_skill.py setup --client claude --target ssh --ssh-host fleet-host
 ```
 
-On native Windows, install with `py -3` from the source checkout in PowerShell, then run the installed copy:
+On native Windows, install with `py -3` from the source checkout in PowerShell, then run the installed copy.
 
 ```powershell
 py -3 .\skills\chrome-fleet\scripts\fleet_skill.py install --client codex
@@ -275,18 +292,16 @@ py -3 "$HOME\.agents\skills\chrome-fleet\scripts\fleet_skill.py" setup --client 
 
 MCP is registered for your current user, preserving other server configurations. Follow the output to reload the client session before use. Windows and WSL require separate registrations. Connection metadata is stored under `~/.chrome-fleet/skill/` without token values. SSH connections use existing server-side credentials, defaulting to the same administrator identity as the management interface.
 
-After setup, try:
+After reloading the client, try [selecting a browser by account](#select-a-browser-by-account) on the new service.
 
-> Use chrome-fleet to find the browser associated with sales@example.test, open https://example.com and extract its main heading. Operate only that account, and return the result after checking that the task has completed.
-
-Complete manual login or verification in the same instance's desktop, end the human session, then continue the original task. The management interface and MCP must use the same platform credential identity. To diagnose a connection or open the management interface:
+Check that the instance is running regular Chrome (VNC) before manual sign-in or verification. Use the same platform credentials in the dashboard and MCP to share a manual session. These commands diagnose a connection or open the dashboard.
 
 ```bash
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py doctor --name chrome-fleet
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py desktop --name chrome-fleet
 ```
 
-For SSH targets, `desktop` keeps a forwarding connection open in the foreground; Ctrl+C closes only that tunnel. `doctor` performs diagnostics by default. Add `--runtime` explicitly to create a temporary empty browser for validation. See [Skill setup](skills/chrome-fleet/references/setup.md), [Account-specific browser tasks](skills/chrome-fleet/references/usage.md) and [Troubleshooting](skills/chrome-fleet/references/troubleshooting.md) for parameters and workflows.
+For SSH targets, `desktop` keeps a forwarding connection open in the foreground. Ctrl+C closes only that tunnel. `doctor` performs diagnostics by default. Add `--runtime` explicitly to create a temporary empty browser for validation. See [Skill setup](skills/chrome-fleet/references/setup.md), [Account-specific browser tasks](skills/chrome-fleet/references/usage.md) and [Troubleshooting](skills/chrome-fleet/references/troubleshooting.md) for parameters and workflows.
 
 ## Stack and architecture
 
@@ -297,21 +312,24 @@ Chrome Fleet is designed for self-hosting on a single Linux machine. The dashboa
 | Dashboard | React 19 · Vite 7 · TypeScript 5.9 | Accounts, instances, remote desktops and tasks |
 | Control service | Node.js 24 LTS · Fastify 5 | Authentication, instance authorization, task orchestration and update scheduling |
 | AI integration | MCP SDK 1.32 · Streamable HTTP / stdio | 43 tools using the same REST permissions and queue |
-| Browser and desktop | Chrome · MV3 · CDP · noVNC | Manual desktops in regular Chrome and switching to automation mode |
+| Browser and desktop | Chrome · MV3 · Native Messaging · noVNC | Regular Chrome desktops, cookies and tabs. Automation mode uses a private CDP pipe |
+| Vision | X11 · Ollama | Observe and interact with approved origins using a limited set of actions |
 | Persistence | SQLite WAL · AES-256-GCM | Task state, account directory, encrypted credentials and backups |
 | Runtime and isolation | Docker Compose · Linux x86_64 | Instance lifecycle, separate user directories and network rules |
 
 ```mermaid
 flowchart LR
-  Web[Web / REST] --> Control[Control Plane]
+  UI[Web / REST] --> Control[Control Plane]
   AI[AI / MCP] --> Control
-  Control -->|Lifecycle| Runner
-  Control -->|Web tasks and desktops| Agent[Browser Agent]
-  Runner --> Chrome[Separate Chrome instances]
-  Agent --> Chrome
+  Control --> Runner --> Docker[Docker Engine]
+  Control <--> Agent[Browser Agent]
+  Agent <-->|Native Messaging| Extension[Signed MV3]
+  Agent <-->|Private CDP| Automation[Automation mode]
+  Agent <-->|X11| Desktop[Desktop]
+  Control <-->|Local vision| Model[Ollama]
 ```
 
-See [Architecture and versions](docs/architecture.md) for component relationships, pinned dependencies and the data layout.
+Production images exclude Playwright, Puppeteer and both core packages. Playwright is a development dependency for tests and documentation captures. See [Architecture and versions](docs/architecture.md) for component relationships, pinned dependencies and the data layout.
 
 ## Documentation
 
@@ -323,8 +341,10 @@ The detailed operational guides linked below are currently in Chinese. The Skill
 | [MCP guide](docs/mcp.md) | HTTP connections, authentication, tool permissions, client code and stdio |
 | [Chrome Fleet Skill](skills/chrome-fleet/SKILL.md) | Codex / Claude Code installation, service deployment and connection, account selection and human takeover |
 | [REST API and TypeScript SDK](docs/api.md) | APIs, asynchronous tasks, idempotency and code examples |
+| [Browser runtime and vision](docs/browser-runtime.md) | Cookie exports, extension permissions, local models and external desktop access |
 | [Account login and session recovery](docs/session-recovery.md) | Manual login, account confirmation, cookies, website storage and full snapshots |
 | [Architecture and versions](docs/architecture.md) | Components, data directories, pinned dependencies and runtime behavior |
+| [Runtime migration and release](docs/browser-runtime-migration-plan.md#交付记录) | Six delivery stages, model checks and production dependencies |
 | [Validation records](docs/validation.md) / [UI validation](docs/validation-ui.md) | Completed checks, acceptance records and current limitations |
 | [Project logo](docs/images/brand/logo.svg) / [Product banner](docs/images/brand/hero.en.svg) | SVG brand assets matching the management interface |
 
@@ -336,27 +356,30 @@ Local development uses Node.js 24. See the lockfile and architecture guide for d
 ```bash
 npm ci
 npm run build
+npm run check
 npm test
 ```
 
-`npm run dev` starts the control service; initialize runtime data and prepare the Runner and browser image first. For frontend development, run `npm run dev -w @chrome-fleet/web`.
+Initialize runtime data and prepare the Runner and browser image before starting the control service with `npm run dev`. For frontend development, run `npm run dev -w @chrome-fleet/web`.
 
-The Skill uses the Python standard library. Run its isolated tests without starting Docker, connecting real accounts or installing AI clients:
+The Skill uses the Python standard library. Run its isolated tests without starting Docker, connecting real accounts or installing AI clients.
 
 ```bash
 python3 -W error::ResourceWarning -m unittest discover -s skills/chrome-fleet/tests -v
 ```
 
-GitHub Actions runs client helper checks on Linux, macOS and Windows. Actual service deployment and Chrome runtime validation require separate, dedicated Ubuntu/Debian hosts; isolated tests do not replace that validation.
+GitHub Actions runs client helper checks on Linux, macOS and Windows. Actual service deployment and Chrome runtime validation require separate, dedicated Ubuntu/Debian hosts.
 
-README screenshots use the actual frontend and separate synthetic data. They do not connect to running accounts or browsers:
+Regenerate all 12 scenes in both languages with these commands. The script serves the local build with read-only synthetic data and requires no running Fleet service.
 
 ```bash
 npm run build -w @chrome-fleet/web
 node scripts/capture-readme-screenshots.mjs
 ```
 
-The screenshot script requires Chromium, its system dependencies and fonts that support Chinese. Set `FLEET_QA_CHROME` to select a Chrome executable. It generates Chinese screenshots under `docs/images/screenshots/` and English documentation previews under `docs/images/screenshots/en/`. Preview labels are localized for the documentation; the deployed dashboard currently uses Chinese.
+The script needs Chromium, its system dependencies and fonts that support Chinese. Run `npx playwright install chromium` or point `FLEET_QA_CHROME` at an existing Chrome executable.
+
+The script generates Chinese screenshots under `docs/images/screenshots/` and English documentation previews under `docs/images/screenshots/en/`. English labels are for the documentation. The dashboard ships in Chinese. The script checks sample emails, empty passwords, tool count and translated labels before saving all 24 images. The report is at `.tools/readme-screenshots-report.json`.
 
 See [BUILD_PROMPT.md](BUILD_PROMPT.md) for the original requirements.
 
@@ -366,7 +389,7 @@ See [BUILD_PROMPT.md](BUILD_PROMPT.md) for the original requirements.
 
 This project is licensed under the [Apache License 2.0](LICENSE), with copyright notices in [NOTICE](NOTICE). It permits commercial use, modification and distribution, and includes an express patent grant. Redistribution requires preserving the license and applicable notices and identifying modified files.
 
-Third-party dependencies and assets retain their own licenses and copyright notices:
+Third-party dependencies and assets retain their own licenses and copyright notices.
 
 - [MCP logo: MIT license and source](apps/web/public/notices/mcp-logo.txt).
 - [DejaVu Sans Mono: Bitstream Vera / DejaVu license](apps/web/public/fonts/dejavu-sans-mono.LICENSE.txt).

@@ -35,26 +35,68 @@ const executablePath = process.env.FLEET_QA_CHROME
 assert.ok(await exists(join(bundleRoot, "index.html")), "Build the web workspace before capturing screenshots");
 if (executablePath) assert.ok(await exists(executablePath), "FLEET_QA_CHROME must point to an existing local browser executable");
 const pid = n => `cf_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const chromeVersion = "159.0.8154.107";
+const extension = JSON.parse(await readFile(join(repoRoot, "apps/browser-extension/src/manifest.json"), "utf8"));
+const visionSite = "https://catalog.example.test";
+const platforms = ["Google", "GitHub", "Bilibili", "X"].map((name, i) => {
+  const id = name.toLowerCase();
+  const homeUrl = `https://${id}.example.test/`;
+  return { id, name, homeUrl, loginUrl: homeUrl + "login", accountUrl: homeUrl + "settings", enabled: true, builtin: i === 0 };
+});
+function platformAccounts(i) {
+  return [[1, 2, 3], [2], [1], []][i].map(n => {
+    const platform = platforms[n];
+    return {
+      ...platform, id: `link_${i}_${n}`, platformId: platform.id, platformName: platform.name,
+      profileId: pid(i + 1), confirmationState: i === 1 ? "unconfirmed" : "confirmed",
+      ...(i === 1 ? {} : { expectedIdentity: "demo-research", lastConfirmedAt: "2026-12-17T09:35:00.000Z" }),
+    };
+  });
+}
+function runtime(i) {
+  const native = i !== 2;
+  const vision = i === 0;
+  const cap = (available, reason) => available ? { available } : { available, reason };
+  return {
+    browserMode: native ? "vnc" : "automation", runtimeImage: true,
+    runtimeAccess: {
+      cookieSites: "*", cookieWrite: true, tabs: true,
+      visionOrigins: vision ? [visionSite] : [], visionInput: vision,
+      externalRead: false, externalControl: false,
+    },
+    capabilities: {
+      cookiesRead: cap(true), cookiesWrite: cap(true), tabs: cap(true),
+      storageState: cap(!native, "VNC_MODE_UNSUPPORTED"),
+      visionRead: cap(vision, "ORIGIN_DENIED"), visionWrite: cap(vision, "ORIGIN_DENIED"),
+      desktopRead: cap(false, "DESKTOP_DISABLED"), desktopControl: cap(false, "DESKTOP_DISABLED"),
+    },
+    health: native ? {
+      ready: true, desktopPreviewAvailable: true, sandboxEnabled: true, browserMode: "vnc", backend: "native",
+      keyring: { unlocked: true, probeVerified: true },
+      extension: { ready: true, version: extension.version, cookies: true, tabs: true, vision: true },
+    } : null,
+  };
+}
 const profileNames = { "zh-CN": ["市场调研", "运营工作台", "产品体验", "内容资料库"], en: ["Research", "Operations", "Product testing", "Content library"] };
 const profileTags = { "zh-CN": [["调研", "日常工作"], ["运营"], ["测试验证"], ["资料整理"]], en: [["Research", "Daily work"], ["Operations"], ["Testing"], ["Content"]] };
 const emails = ["research@example.test", "operations@example.test", "product@example.test", "content@example.test"];
 const accounts = locale => emails.map((email, i) => ({
   id: `google_demo_${i + 1}`, email, recoveryEmail: "recovery@example.test",
+  platformAccounts: platformAccounts(i),
   bindings: i < 3 ? [{ profileId: pid(i + 1), profileName: profileNames[locale][i] }] : [],
 }));
 const profiles = (locale = "zh-CN") => profileNames[locale].map((name, i) => ({
   id: pid(i + 1), name, tags: profileTags[locale][i],
   state: i === 2 ? "stopped" : "running", desiredState: i === 2 ? "stopped" : "running",
-  browserMode: i === 1 || i === 3 ? "vnc" : "automation", startupPolicy: "on_demand", idleTimeoutMinutes: 15, headless: false,
-  chromeVersion: "155.0.8059.79", playwrightVersion: "1.64.1", image: "chrome-fleet/browser:demo",
-  imageDigest: `sha256:${"a".repeat(64)}`, createdAt: "2026-10-15T01:00:00.000Z", lastActivityAt: now,
+  ...runtime(i), platformAccounts: platformAccounts(i), startupPolicy: "on_demand", idleTimeoutMinutes: 15, headless: false,
+  chromeVersion, playwrightVersion: null, image: `chrome-fleet/browser:google-${chromeVersion}`,
+  imageDigest: `sha256:${"a".repeat(64)}`, createdAt: "2026-12-15T01:00:00.000Z", lastActivityAt: now,
   resources: { cpus: 2, memoryMb: 2048, pidsLimit: 512 },
   proxy: { enabled: true, scheme: "http", host: "proxy.example.test", port: 8080, bypass: "localhost,127.0.0.1", version: 2, appliedVersion: 2, hasCredentials: false },
   remoteDesktop: { passwordConfigured: true, version: 1, appliedVersion: 1 },
-  health: { ready: true, desktopPreviewAvailable: true, sandboxEnabled: true, keyring: { unlocked: true, probeVerified: true } },
   metrics: { available: true, sampledAt: now, cpuPercent: [1.8, 0.6, 0, 2.4][i], memoryBytes: [608, 324, 0, 416][i] * 1024 ** 2, memoryLimitBytes: 2 * 1024 ** 3, pids: 34, diskBytes: 1024 ** 3 },
-  accounts: i < 3 ? [{ id: `account_demo_${i + 1}`, provider: "google", alias: emails[i], expectedIdentity: emails[i], authState: i === 1 ? "unknown" : "manually_confirmed", boundAt: "2026-10-15T01:00:00.000Z", ...(i !== 1 ? { lastConfirmedAt: "2026-10-17T09:35:00.000Z" } : {}) }] : [],
-  ...(i < 3 ? { googleBinding: { accountId: accounts(locale)[i].id, email: emails[i], confirmationState: i === 1 ? "unconfirmed" : "confirmed", ...(i !== 1 ? { lastConfirmedAt: "2026-10-17T09:35:00.000Z" } : {}) } } : {}),
+  accounts: i < 3 ? [{ id: `account_demo_${i + 1}`, provider: "google", alias: emails[i], expectedIdentity: emails[i], authState: i === 1 ? "unknown" : "manually_confirmed", boundAt: "2026-12-15T01:00:00.000Z", ...(i !== 1 ? { lastConfirmedAt: "2026-12-17T09:35:00.000Z" } : {}) }] : [],
+  ...(i < 3 ? { googleBinding: { accountId: accounts(locale)[i].id, email: emails[i], confirmationState: i === 1 ? "unconfirmed" : "confirmed", ...(i !== 1 ? { lastConfirmedAt: "2026-12-17T09:35:00.000Z" } : {}) } } : {}),
 }));
 const manualSessions = [2, 4].map(n => ({
   id: `manual_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
@@ -63,22 +105,31 @@ const manualSessions = [2, 4].map(n => ({
 }));
 const desktops = new Map(), previews = new Map();
 const jobs = documentationJobs(pid);
-const versions = [
-  { id: "version_demo_stable", version: "155.0.8059.79", chromeVersion: "155.0.8059.79", distribution: "google", validated: true, prepared: true },
-  { id: "version_demo_candidate", version: "155.0.8059.84", chromeVersion: "155.0.8059.84", distribution: "google", validated: false, prepared: true },
-];
+const versions = [chromeVersion, "159.0.8154.58"].map(version => ({
+  id: "google-" + version, chromeVersion: version, version, distribution: "google", validated: true, prepared: true,
+}));
+const update = {
+  id: "update_demo", targetVersion: chromeVersion, createdAt: "2026-12-17T20:15:00.000Z", phase: "succeeded",
+  profiles: [{ profileId: pid(1), phase: "succeeded", restorePoint: "2026-12-17T20:15:08.000Z", snapshotId: "snapshot_demo" }],
+};
 const rejected = [], counts = new Map();
 const json = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(data)); };
 function fixture(url, locale) {
   const path = url.pathname.slice("/api/v1".length);
   if (path === "/session") return { authenticated: true, csrfToken: "synthetic-documentation-fixture", canRevealToken: true };
   if (path === "/host-metrics") return { scope: "host", available: true, sampledAt: now, cpuPercent: 23.4, cpuCount: 8, memoryBytes: 10.5 * 1024 ** 3, memoryTotalBytes: 32 * 1024 ** 3, memoryPercent: 32.8125 };
+  if (path === "/platforms") return { items: platforms, total: platforms.length };
   if (path === "/profiles") return { items: profiles(locale), total: 4 };
   if (path === "/google-accounts") return { items: accounts(locale), total: emails.length };
-  if (path === "/manual-sessions") return { items: manualSessions, total: manualSessions.length };
+  if (path === "/manual-sessions") {
+    const profileId = url.searchParams.get("profileId");
+    const items = manualSessions.filter(session => !profileId || session.profileId === profileId);
+    return { items, total: items.length };
+  }
   if (path === "/browser-versions") return { items: versions, total: versions.length };
   if (path === "/update-policy") return { mode: "auto", paused: false, checkIntervalHours: 24, maintenanceStart: "02:00", maintenanceEnd: "05:00" };
-  if (path === "/updates") return { items: [], total: 0 };
+  if (path === "/updates") return { items: [update], total: 1 };
+  if (path === "/updates/" + update.id) return update;
   if (path === "/jobs") {
     const filtered = filterDocumentationJobs(jobs, url.searchParams);
     const offset = Number(url.searchParams.get("cursor") || 0), limit = Number(url.searchParams.get("limit") || 30);
@@ -93,7 +144,7 @@ function fixture(url, locale) {
     const profile = profiles(locale).find(p => p.id === match[1]);
     if (!profile) return;
     if (match[2] === "accounts") return { items: profile.accounts, total: profile.accounts.length };
-    if (match[2] === "snapshots") return { items: [{ id: "snapshot_demo", profileId: profile.id, createdAt: now, chromeVersion: profile.chromeVersion, sizeBytes: 128 * 1024 ** 2 }], total: 1 };
+    if (match[2] === "snapshots") return { items: [{ id: "snapshot_demo", profileId: profile.id, createdAt: update.profiles[0].restorePoint, restorePoint: update.profiles[0].restorePoint, chromeVersion: profile.chromeVersion, size: 128 * 1024 ** 2 }], total: 1 };
     return profile;
   }
 }
@@ -131,13 +182,20 @@ const server = createServer(async (req, res) => {
   } catch { json(res, 404, { code: "NOT_FOUND" }); }
 });
 await new Promise(done => server.listen(0, "127.0.0.1", done));
-const origin = `http://127.0.0.1:${server.address().port}`;
+const localServer = `http://127.0.0.1:${server.address().port}`;
+// A deterministic example address in the MCP field. Route every request to
+// the loopback fixture, without resolving the documentation hostname.
+const origin = "https://fleet.example.test";
 let browser;
 try {
   await mkdir(outputRoot, { recursive: true });
   await mkdir(join(outputRoot, "en"), { recursive: true });
   await mkdir(dirname(reportPath), { recursive: true });
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await chromium.launch({
+    executablePath, headless: true,
+    // Redraw whole tiles in software so rounded edges stay stable across captures.
+    args: ["--disable-partial-raster", "--disable-gpu-rasterization"],
+  });
   const fixtureContext = await browser.newContext({ deviceScaleFactor: 1, reducedMotion: "reduce" });
   await fixtureContext.route("**/*", route => { rejected.push("DESKTOP_FIXTURE_NETWORK_REQUEST"); return route.abort(); });
   const fixturePage = await fixtureContext.newPage();
@@ -151,9 +209,13 @@ try {
     previews.set(`${locale}/${profile.id}`, await fixturePage.screenshot({ animations: "disabled" }));
   }
   await fixtureContext.close();
-  const errors = [], results = [], untranslated = [];
-  for (const locale of ["zh-CN", "en"]) {
-    const context = await browser.newContext({ locale: locale === "en" ? "en-GB" : "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce", deviceScaleFactor: 1 });
+  const errors = [], results = [], untranslated = [], captures = new Map();
+  // Capture full pages at native size and the two smaller dialogs at 2x.
+  for (const locale of ["zh-CN", "en"]) for (const scale of [1, 2]) {
+    const context = await browser.newContext({
+      locale: locale === "en" ? "en-GB" : "zh-CN", timezoneId: "Asia/Shanghai",
+      reducedMotion: "reduce", deviceScaleFactor: scale,
+    });
     await context.addInitScript(({ fixedNow, english }) => {
       const NativeDate = Date;
       window.Date = class extends NativeDate {
@@ -167,11 +229,15 @@ try {
         };
       }
     }, { fixedNow: now, english: locale === "en" });
-    await context.route("**/*", route => {
-      if (new URL(route.request().url()).origin !== origin) { rejected.push("EXTERNAL_REQUEST"); return route.abort(); }
-      return route.continue();
+    await context.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) { rejected.push("EXTERNAL_REQUEST"); return route.abort(); }
+      const response = await route.fetch({ url: localServer + url.pathname + url.search, maxRedirects: 0 });
+      if (!response.ok()) errors.push(`HTTP ${response.status()} for ${url.pathname}`);
+      return route.fulfill({ response });
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(8500);
     const cdp = await context.newCDPSession(page);
     await cdp.send("DOM.enable");
     await cdp.send("CSS.enable");
@@ -179,20 +245,52 @@ try {
     const scenes = [
       { name: "browser-workspace", path: "/profiles", ready: ".desktop-preview[data-preview-state='live'] img", width: 1600, height: 1080 },
       { name: "desktop-workspace", path: "/profiles", ready: ".desktop-preview img", desktop: true, titleSelector: ".desktop-workspace__tabs button[aria-selected='true'] > span", width: 1600, height: 1080 },
-      { name: "account-directory", path: "/accounts", ready: ".account-manager-row", width: 1440, height: 1020 },
+      { name: "account-directory", path: "/accounts", ready: ".account-manager-row", width: 1440, height: 1160 },
       { name: "account-login", path: `/profiles/${pid(2)}/accounts`, ready: ".vnc-google-binding-panel", width: 1440, height: 1200 },
-      { name: "instance-settings", path: `/profiles/${pid(1)}/settings`, ready: ".settings-layout", width: 1440, height: 1080 },
+      { name: "platforms", path: "/platforms", ready: ".platform-config", width: 1440, height: 900 },
+      { name: "session-transfer", path: `/profiles/${pid(1)}/sessions`, ready: ".runtime-filters input", width: 1540, height: 1500 },
+      { name: "runtime-access", path: `/profiles/${pid(1)}/sessions`, ready: ".runtime-panel", dialog: true, width: 1240, height: 850 },
+      { name: "vision-task", path: `/profiles/${pid(1)}/sessions`, ready: ".runtime-panel", dialog: true, width: 1240, height: 920 },
+      { name: "instance-settings", path: `/profiles/${pid(1)}/settings`, ready: ".settings-layout", width: 1440, height: 1610 },
       { name: "task-center", path: "/jobs", ready: "tbody tr", width: 1440, height: 1080 },
       { name: "mcp-integration", path: "/integrations/mcp", ready: ".mcp-page [data-mcp-tool]", width: 1440, height: 1080 },
       { name: "browser-updates", path: "/updates", ready: ".version-list", width: 1440, height: 980 },
     ];
     for (const scene of scenes) {
+      if ((scene.dialog ? 2 : 1) !== scale) continue;
       await page.setViewportSize({ width: scene.width, height: scene.height });
       await page.goto(origin + scene.path, { waitUntil: "networkidle" });
       await page.locator(scene.ready).first().waitFor();
       if (scene.name === "browser-workspace") {
         await page.waitForFunction(() => document.querySelectorAll(".desktop-preview img").length === 4);
         await page.locator(".desktop-preview img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
+      }
+      if (scene.name === "session-transfer") {
+        await page.getByText("当前没有有效的人工接管会话。", { exact: false }).waitFor();
+        const cards = page.locator(".capability-card");
+        assert.ok(await cards.first().getByRole("button", { name: "导出" }).isEnabled());
+        assert.ok(await cards.last().getByRole("button", { name: "导出" }).isDisabled());
+        await page.locator(".runtime-filters input").first().fill("example.test");
+        await page.locator(".runtime-filters input").last().fill("https://example.test/shop");
+        await page.locator(".runtime-panel h2").click();
+      }
+      if (scene.dialog) {
+        const task = scene.name === "vision-task";
+        await page.getByRole("button", { name: task ? "执行视觉任务" : "实例授权", exact: true }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.waitFor();
+        if (task) {
+          await dialog.locator('[name="goal"]').fill(locale === "en" ? "Filter by name and preview the results" : "在商品目录中按名称筛选并预览结果");
+          await dialog.locator('[name="acceptance"]').fill(locale === "en" ? "Only desk lamps appear in the preview" : "预览列表只显示台灯");
+          await dialog.locator('[name="input"]').fill(locale === "en" ? "Desk lamp" : "台灯");
+          await dialog.locator('[name="actions"][value="input"]').check();
+        }
+        await dialog.locator("h2").click();
+      }
+      if (scene.name === "mcp-integration") {
+        await page.getByLabel("查看实例能力").selectOption(pid(1));
+        assert.equal(await page.locator("[data-mcp-tool]").count(), 43);
+        await page.locator("h1").click();
       }
       if (scene.desktop) {
         await page.getByRole("tab", { name: profileNames[locale][1], exact: true }).click();
@@ -206,12 +304,22 @@ try {
         const strings = await localizeDocumentationPreview(page);
         if (strings.length) untranslated.push({ scene: scene.name, strings });
       }
+      await page.mouse.move(0, 0);
+      // Changing the language can select another font and reflow the page.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
       const document = await cdp.send("DOM.getDocument");
       const title = await cdp.send("DOM.querySelector", { nodeId: document.root.nodeId, selector: scene.titleSelector || "h1" });
       const titleFonts = await cdp.send("CSS.getPlatformFontsForNode", { nodeId: title.nodeId });
       assert.ok(titleFonts.fonts.some(font => font.glyphCount > 0), "Screenshot titles must have rendered glyphs; install fonts supporting Chinese");
       assert.equal(await page.locator('input[type="password"]').evaluateAll(inputs => inputs.some(input => input.value.length > 0)), false, "Screenshot passwords must remain empty and masked");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, "Screenshot must not overflow horizontally");
+      if (scene.name === "session-transfer") {
+        assert.ok(await page.locator(".runtime-filters input").evaluateAll(inputs =>
+          inputs.every(input => input.scrollWidth <= input.clientWidth + 1)), "Both export filters must be fully visible");
+      }
       const screenshotText = await page.evaluate(() => document.body.innerText + "\n" + [...document.querySelectorAll("input,textarea")].map(input => input.value).join("\n"));
       const visibleEmails = [...screenshotText.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map(match => match[0]);
       const syntheticEmails = new Set([...emails, "recovery@example.test"]);
@@ -222,14 +330,33 @@ try {
         assert.ok(new Set(columns).size > 12 && Math.max(...columns) >= 20, "Demo must contain varied hourly workloads, not equal-height spikes");
       }
       const filename = (locale === "en" ? "en/" : "") + scene.name + ".png";
-      await page.screenshot({ path: join(outputRoot, filename), fullPage: false, animations: "disabled" });
-      results.push({ file: filename, locale, localizedDocumentationPreview: locale === "en", route: scene.path, width: scene.width, height: scene.height, titleFonts: titleFonts.fonts.map(font => font.familyName), syntheticEmailsOnly: true, nonEmptyPasswordFields: 0 });
+      // Keep the permission list and step controls legible side by side in the README.
+      const options = { animations: "disabled" };
+      if (scene.dialog) {
+        const box = await page.getByRole("dialog").boundingBox();
+        const padding = 20;
+        assert.ok(box && box.x >= padding && box.y >= padding &&
+          box.x + box.width + padding <= scene.width && box.y + box.height + padding <= scene.height,
+          "Dialog must fit the viewport");
+        options.clip = {
+          x: Math.floor(box.x) - padding, y: Math.floor(box.y) - padding,
+          width: Math.ceil(box.width) + 2 * padding, height: Math.ceil(box.height) + 2 * padding,
+        };
+      }
+      const bytes = await page.screenshot(options);
+      const width = (options.clip ?? scene).width * scale, height = (options.clip ?? scene).height * scale;
+      assert.equal(bytes.readUInt32BE(16), width, "Unexpected PNG width for " + filename);
+      assert.equal(bytes.readUInt32BE(20), height, "Unexpected PNG height for " + filename);
+      captures.set(filename, bytes);
+      results.push({ file: filename, locale, localizedDocumentationPreview: locale === "en", route: scene.path, width, height,
+        titleFonts: titleFonts.fonts.map(font => font.familyName), syntheticEmailsOnly: true, nonEmptyPasswordFields: 0 });
     }
     await context.close();
   }
   await writeFile(join(repoRoot, ".tools/readme-untranslated.json"), JSON.stringify(untranslated, null, 2) + "\n");
-  assert.equal(untranslated.length, 0, "English previews must not retain Chinese UI labels; see .tools/readme-untranslated.json");
   assert.deepEqual(rejected, []); assert.deepEqual(errors, []);
+  assert.equal(untranslated.length, 0, "English previews must not retain Chinese UI labels; see .tools/readme-untranslated.json");
+  for (const [file, bytes] of captures) await writeFile(join(outputRoot, file), bytes);
   await writeFile(reportPath, JSON.stringify({ fixture: "synthetic-documentation", fixedTime: now, jobCount: jobs.length, scenes: results, writeRequests: 0, externalRequests: 0, browserErrors: 0, requests: [...counts.entries()] }, null, 2) + "\n");
   console.log(`PASS: ${results.length} actual-UI screenshots; synthetic accounts only; passwords empty; writes=0 external=0 browserErrors=0`);
 } finally { await browser?.close(); await new Promise(done => server.close(done)); }

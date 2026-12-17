@@ -2,7 +2,7 @@
 
 ## 首次启动
 
-在项目根目录执行：
+在项目根目录执行以下命令。首次执行 `init` 后先核对 `.env` 中的镜像版本、对外访问设置和可选的[模型参数](browser-runtime.md#配置和测试-ollama)，再继续构建。
 
 ```bash
 sudo ./scripts/fleet init
@@ -135,7 +135,7 @@ sudo ./scripts/fleet firewall
 - `needs_login/needs_verification/unsupported`：与容器运行状态独立。unsupported表示未注册可信站点身份检测器；Cookie存在不能证明账号有效。
 - `outcome_unknown`：检查远端站点实际结果，禁止直接重放提交/删除等动作。
 - `DISK_FULL`：保留现有数据，释放空间后重试；完整快照首版上限1GiB，上传/下载单文件16MiB。
-- Chrome sandbox 不可用：检查 Docker seccomp 和宿主 user namespace / AppArmor 策略，按Playwright官方部署文档配置；不能以 no-sandbox 绕过。
+- Chrome sandbox 不可用时检查 Docker seccomp、宿主 user namespace 和 AppArmor 策略。按[浏览器容器约定](../docker/browser/README.md)使用空白实例重新验证沙箱，不要以 `--no-sandbox` 绕过。
 - 代理不通：查看实例内HTTP/HTTPS测试。配置失败不会自动切直连。更改运行实例代理后重启应用；测试按钮会受控应用待生效配置。
 
 诊断命令：`docker compose ps`、`docker compose logs --tail=100`、`docker ps --filter label=chrome-fleet.managed=true`。秘密文件不要粘贴到日志或Issue。
@@ -160,7 +160,7 @@ sudo systemctl enable chrome-fleet-firewall.service chrome-fleet.service
 
 新版普通 Chrome 使用 Chrome Fleet 自带的签名扩展。当前扩展 ID 为 `fhfikcgmdlldpidfbnopiaflokcmemae`。镜像构建时从固定源码、公开密钥及签名复原并核验 CRX3，生成 Linux 外部扩展和 Native Messaging 配置。构建和安装均无需提供私钥。浏览器容器不接收内网模型配置。
 
-发布前按以下顺序验证。
+运行组件的实际发布和逐实例升级结果见[验证记录](validation.md#浏览器运行组件发布与实例升级)。在[平台更新页](images/screenshots/browser-updates.png)检查维护时段和候选版本，普通 Chrome 需要进入实例详情单独更新。
 
 1. 在本机 `.env` 保存模型参数。初始化脚本创建该文件时使用 `0600` 权限。已有文件请先确认部署用户拥有该文件，再执行 `chmod 600 .env`。未配置 `LLM_URL` 时只停用内网视觉任务。不要将真实服务地址或凭据写入示例配置。配置说明见[运行指南](browser-runtime.md#内网模型与外部控制)。
 2. 使用 Node.js 24，执行 `npm ci`、`npm run build`、`npm run check`、`npm test`、`node apps/browser-extension/package.mjs verify` 和 `docker compose config --quiet`。生产镜像构建时会检查实际安装目录，发现 Playwright、Puppeteer 或对应 core 包即失败。

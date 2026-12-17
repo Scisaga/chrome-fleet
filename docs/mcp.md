@@ -54,6 +54,28 @@ await client.close();
 
 新建实例默认 `browserMode:"vnc"`，用 `profiles_get` 检查实际能力。新版 VNC 支持 Cookie 传输、标签页及获准的视觉任务。定位器、站点状态和浏览器出口测试使用自动化模式。人工登录和验证使用普通 Chrome 的 VNC 桌面。
 
+## 在普通 Chrome 中打开新标签页
+
+在「MCP → 功能一览」的「查看实例能力」下拉框中选择实例。目录列出全体工具，执行时还要检查目标实例、运行模式和令牌权限。图中选择了启用签名扩展的普通 Chrome 实例。
+
+[![MCP 地址、脱敏令牌、实例能力选择和工具列表](images/screenshots/mcp-integration.png)](images/screenshots/mcp-integration.png)
+
+1. 用 `profiles_list` 分页匹配账号，再用 `profiles_get` 确认唯一的目标和 `capabilities.tabs.available`。运行中的普通 Chrome 应显示 `health.extension.ready`。
+2. 用 `browser_page_open` 新建标签页。以下是 `tools/call` 的 `params`，请替换实例 ID。
+
+```json
+{
+  "name": "browser_page_open",
+  "arguments": {
+    "profileId": "cf_00000000-0000-4000-8000-000000000001",
+    "url": "https://example.com"
+  }
+}
+```
+
+3. 从 `structuredContent.data.jobId` 取得任务编号，传给 `jobs_get`。成功后可调用 `browser_pages_list` 并查询它返回的任务，使用其中的 `pageId` 切换或关闭标签页。实例重建后重新列出标签页。
+4. 如需会话文件，参见[限定站点的 Cookie 导出示例](../README.md#自动导出-cookie)。需要识别页面内容时，可为指定来源启用[内网视觉](browser-runtime.md#从识别画面到执行任务)。按选择器提取正文仍需自动化兼容模式。
+
 ## 工具与权限
 
 以下 scope 为服务端实际校验的授权类别；凭证也可限制 profile 范围。annotations 只是给客户端的提示，不能代替权限。`profiles_list` 与 `profiles_get` 等纯查询声明只读、幂等；浏览器单步会创建任务，均不声明只读；点击、导航、覆盖导入、恢复及升级声明具有潜在破坏性。平台设置是闭合范围，网页操作声明开放网络。
@@ -65,7 +87,8 @@ await client.close();
 | `profiles_proxy_test`, `manual_session_open`, `manual_session_close` | `automate` | 代理连通测试或人工租约 |
 | `jobs_submit`, `jobs_cancel`, `jobs_resume` | `automate` | 队列操作 |
 | `jobs_get` | `read` | 进度、结果与失败摘要 |
-| `browser_pages_list`, `browser_navigate`, `browser_click`, `browser_fill`, `browser_extract`, `browser_screenshot` | `automate` | 同一队列返回 jobId |
+| `browser_pages_list`, `browser_navigate` | `automate` | 列出标签页或导航，两种模式均返回任务编号 |
+| `browser_click`, `browser_fill`, `browser_extract`, `browser_screenshot` | `automate` | 自动化兼容模式的网页任务，返回任务编号 |
 | `browser_page_open`, `browser_page_switch`, `browser_page_close` | `automate` | 打开、切换或关闭指定标签页，返回 jobId |
 | `vision_read` | `vision:read` | 提交内网识别任务 |
 | `vision_run` | `vision:read` 和 `automate` | 提交受限视觉操作任务 |
@@ -84,7 +107,7 @@ await client.close();
 
 账号相关的单步工具同样可传 `expectedAccountId`，控制平面先要求该账号具有人工确认记录，再执行网页动作；不访问账号页面。浏览器定位器恰好选择一种 `css`、`role`（可加 `name`）、`label`、`text`，可指定 `iframe`；不是任意脚本执行入口。`browser_fill` 不用于传递真实网站密码；网站邮箱、密码及验证均由用户在实例桌面中自行完成。代理和 VNC 写入只接收已授权的 `secretRef`，不要求助手索取密码。create 时平台生成的 VNC 密码同样被 MCP 隐去，受保护桌面可自动认证，管理员也可在实例设置查看或修改。截图、页面文本与 artifact 仍可能敏感，调用前须获得相应权限。
 
-`waiting_for_human` 时使用 `manual_session_open`，在同一浏览器完成验证并关闭人工会话后，在实例详情保存人工确认，再通过 `jobs_resume` 恢复。`outcome_unknown` 先核查外部页面实际结果，不重复提交。
+`waiting_for_human` 时先读取暂停原因。需要登录、注册或验证时，先确认目标处于普通 Chrome（VNC）模式，再使用 `manual_session_open` 打开同一实例的桌面。完成后保存所需的人工确认，并用 `manual_session_close` 结束接管。原任务可继续时再用 `jobs_resume` 恢复。模式切换需要先处理未完成的队列，已执行部分步骤的任务不能换后端续跑。`outcome_unknown` 时先核实网站结果，避免重复提交。
 
 ## 可选 stdio 客户端
 

@@ -78,7 +78,16 @@ done
 
 这里只输出任务摘要，勿在真实登录或敏感网页上复制原始页面正文到公共日志。实例创建返回的 `oncePassword` 没有被此示例打印；受保护桌面在有效 Web 登录和人工会话中自动使用已保存的 VNC 密码连接，也可在实例设置中主动查看或修改密码。
 
-向已明确设置 `browserMode:"automation"` 的持久化浏览器提交声明式任务（默认 VNC 模式返回 `VNC_MODE_UNSUPPORTED`）：
+新版普通 Chrome 可以直接提交 `pages`、`newPage`、`switchPage`、`goto` 和 `closePage` 步骤。用 `GET /api/v1/profiles/{id}` 查看 `browserMode`、`runtimeAccess`、`capabilities` 以及运行中实例的 `health.extension`。例如，`capabilities.tabs.available` 为 `true` 时，可通过 `POST /api/v1/jobs` 打开标签页。
+
+```json
+{
+  "profileId": "cf_00000000-0000-4000-8000-000000000001",
+  "steps": [{ "action": "newPage", "url": "https://example.com" }]
+}
+```
+
+下面的请求同时使用 `goto` 和 `extractText`。其中的 CSS 定位器要求 `browserMode: "automation"`，普通 Chrome 会拒绝包含此步骤的任务。
 
 ```bash
 curl --fail-with-body "$FLEET_URL/api/v1/jobs" \
@@ -87,7 +96,7 @@ curl --fail-with-body "$FLEET_URL/api/v1/jobs" \
   --data "{\"profileId\":\"$PROFILE_ID\",\"steps\":[{\"action\":\"goto\",\"url\":\"https://example.com\"},{\"action\":\"extractText\",\"locator\":{\"css\":\"h1\"}}],\"timeoutMs\":60000}"
 ```
 
-得到 jobId 后使用相同轮询方式。所有单步浏览器操作均持有 profile 租约，不提供绕过队列的直接浏览器控制 API。账号相关任务应指定 `expectedAccountId`；身份未经检测时进入 `waiting_for_human`。
+得到 `jobId` 后使用相同轮询方式。浏览器操作通过队列领取实例租约。需要人工确认作为前置条件时，`expectedAccountId` 取实例的 `accounts[].id`，而非目录的 `googleBinding.accountId`。缺少人工确认时，任务进入 `waiting_for_human`。服务不检测网站当前身份。
 
 ## 管理页面 URL
 
@@ -151,7 +160,7 @@ VNC 和自动化模式均支持登记与人工确认，无需启动浏览器、�
 | `POST /profiles/{id}/start`, `/stop`, `/restart` | 异步生命周期，stop 可显式 `force` |
 | `GET/PATCH /profiles/{id}/runtime-policy` | `startupPolicy/idleTimeoutMinutes/autoWakePaused` |
 | `GET/PUT/DELETE /profiles/{id}/proxy` | 脱敏读取/设置/禁用独立代理 |
-| `POST /profiles/{id}/proxy/test` | 从实例真实浏览器检查 HTTP/HTTPS 出口 |
+| `POST /profiles/{id}/proxy/test` | 通过自动化兼容模式的浏览器检查 HTTP/HTTPS 出口 |
 | `GET /profiles/{id}/remote-desktop` | 状态、稳定入口及密码是否配置 |
 | `PUT /profiles/{id}/remote-desktop/password` | 受保护密码轮换，或 `{secretRef}` |
 | `POST /profiles/{id}/remote-desktop/password/reveal` | 显式授权查看当前已保存的 VNC 密码，不轮换或启动实例 |
@@ -198,7 +207,7 @@ noVNC 自动认证使用桌面网关内部的 `POST /profiles/{id}/desktop/crede
 
 网页通过单一“代理地址”输入框填写 `scheme://host:port`，提交前解析为既有的 `scheme/host/port` 字段；REST与SDK的代理结构保持上述格式。省略协议默认HTTP，省略端口采用HTTP80、HTTPS443、SOCKS51080。代理地址不接受路径、查询参数、片段或内嵌凭据；认证继续通过独立字段提交。同一端点重新保存时保留原主机键的大小写及IPv6写法，避免规范化地址时丢失已保存的认证引用。
 
-运行策略 `idleTimeoutMinutes:0` 禁用空闲关闭。`manual` 或 `autoWakePaused:true` 的停止实例不被后台任务拉起；用户可显式启动，或申请人工桌面时传 `explicitStart:true`。停止保留 profile/keyring/账号绑定。
+自动化兼容模式设 `idleTimeoutMinutes:0` 可禁用空闲关闭。普通 Chrome 需手动停止。`manual` 或 `autoWakePaused:true` 的停止实例不被后台任务拉起；用户可显式启动，或申请人工桌面时传 `explicitStart:true`。停止保留 profile/keyring/账号绑定。
 
 Cookies 导出接受 `{domains?,urls?}`，同时传入时取交集。导入接受 `{artifactId,mode?,domains?,dryRun?}`，`mode` 支持 `merge/replace/replace_domains`。站点状态与完整目录快照恢复范围分别记录，Cookie 写入成功不代表账号已经登录。站点状态仅包含本次浏览器运行已知的来源；容器重建后应先实际访问要导出的站点，再导出 localStorage/IndexedDB。`domains` 只做筛选，不会自动发现或访问磁盘上的全部站点；完整目录快照保留整个用户目录及 keyring。完整快照恢复要求停止实例，覆盖本地状态并恢复匹配镜像；不能让旧 Chrome 直接打开新版迁移后的目录。
 
@@ -216,7 +225,7 @@ const client = new FleetClient({
   baseUrl: process.env.FLEET_URL ?? 'http://127.0.0.1:8080',
   token: async () => (await readFile(process.env.FLEET_TOKEN_FILE!, 'utf8')).trim()
 });
-const profile = await client.createProfile({ name: '测试浏览器', browserMode: 'automation' }, {
+const profile = await client.createProfile({ name: '测试浏览器', browserMode: 'vnc' }, {
   idempotencyKey: 'sdk-create-example-1'
 });
 const accepted = await client.submitJob({
@@ -241,12 +250,14 @@ SDK 连接失败返回 `FleetError`，包括 `code/status/requestId`，不附带
 ```ts
 const exported = await client.exportCookies(profile.id, { domains: ['example.com'] });
 const exportJob = await client.waitForJob(exported.jobId);
-// 授权下载或在受保护流程中取得 artifactId 后再导入：
-const imported = await client.importCookies(profile.id, {
-  artifactId: 'artifact_example', mode: 'merge', domains: ['example.com']
+if (exportJob.status !== 'succeeded') throw new Error(exportJob.status);
+const { artifactId } = exportJob.result as { artifactId: string };
+// 先检查同实例的导入文件和目标范围。本例只做预检。
+const preview = await client.importCookies(profile.id, {
+  artifactId, mode: 'merge', domains: ['example.com'], dryRun: true
 });
-await client.waitForJob(imported.jobId);
-// 导入后，请在此实例桌面核对实际登录状态，再在实例详情人工确认。
+const checked = await client.waitForJob(preview.jobId);
+if (checked.status !== 'succeeded') throw new Error(checked.status);
 ```
 
 MCP 客户端连接示例见 [mcp.md](mcp.md)。本地可控站点与 API/MCP 自动测试不代表真实 Google 首次登录、2FA 或长期在线已经验证；这些需要通过人工桌面逐项验收。

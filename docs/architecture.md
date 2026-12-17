@@ -26,9 +26,11 @@ flowchart LR
 
 ## 固定技术版本
 
-实际安装锁文件为准：Node.js 24.22.0 LTS、Playwright 1.64.1（仅开发与测试）、Google Chrome 155.0.8059.79、MCP SDK 1.32.1、Fastify 5.12.7、React 19.2.0。依赖使用 npm workspaces，提交 package-lock.json。升级镜像记录实际版本与本机 Docker image ID（内容寻址 sha256）；该 ID 不声称是远端仓库签名。
+Node.js 24.22.0 LTS、MCP SDK 1.32.1、Fastify 5.12.7 和 React 19.2.0 的构建信息见[项目配置](../package.json)及[工作区锁文件](../package-lock.json)。Playwright 1.64.1 仅用于开发、测试和文档截图。[生产依赖检查](../scripts/verify-production.mjs)会拒绝 Playwright、Puppeteer 和对应的 core 包。
 
-核对来源：[Node LTS](https://nodejs.org/en/about/previous-releases)、[Playwright 持久上下文](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)、[当前状态恢复 API](https://playwright.dev/docs/api/class-browsercontext#browser-context-set-storage-state)、[MCP v1 SDK](https://ts.sdk.modelcontextprotocol.io/server)、[Linux 密码存储](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/linux/password_storage.md)。
+[环境模板](../.env.example)中的 `CHROME_VERSION` 为 `155.0.8059.79`。2026 年 12 月 18 日[发布验证](validation.md#浏览器运行组件发布与实例升级)使用 Chrome `159.0.8154.107` 和[签名扩展](../apps/browser-extension/src/manifest.json) `1.1.1`。每个实例的实际版本以实例详情与健康检查为准。升级记录还保留本机 Docker image ID，供配对恢复时核对。
+
+可参阅 [Node LTS](https://nodejs.org/en/about/previous-releases)、[MCP v1 SDK](https://ts.sdk.modelcontextprotocol.io/server) 和 [Linux 密码存储](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/linux/password_storage.md)。
 
 ## 能力与租约
 
@@ -46,9 +48,9 @@ flowchart LR
 
 ## 页面导航与字号
 
-管理界面使用浏览器 History 路由，一级页面为 `/profiles`、`/accounts`、`/jobs`、`/updates` 和 `/guide`。界面仅通过账号创建实例，创建页使用 `/profiles/new?from=accounts&account=<accountId>`，固定关联所选账号，取消后返回账号管理；无有效账号 ID 的旧链接转到 `/accounts`。实例页使用 `/profiles/<profileId>/{overview,settings,accounts,tasks,sessions,updates}`，任务详情通过 `?job=<jobId>` 表示。刷新、直达和浏览器前进/后退通过相同路由恢复所选页面；页面 URL 不携带密码或平台令牌，资源访问仍由 API 校验权限。
+管理界面使用浏览器 History 路由，一级页面为 `/profiles`、`/accounts`、`/platforms`、`/jobs`、`/updates`、`/integrations/mcp` 和 `/guide`。界面仅通过账号创建实例，创建页使用 `/profiles/new?from=accounts&account=<accountId>`，固定关联所选账号，取消后返回账号管理；无有效账号 ID 的旧链接转到 `/accounts`。实例页使用 `/profiles/<profileId>/{overview,settings,accounts,tasks,sessions,updates}`，任务详情通过 `?job=<jobId>` 表示。刷新、直达和浏览器前进/后退通过相同路由恢复所选页面；页面 URL 不携带密码或平台令牌，资源访问仍由 API 校验权限。
 
-左侧MCP菜单单独使用 `/integrations/mcp`，展示与服务端 43 个实际工具对照的七类目录、所需权限及模式限制，并提供当前origin下HTTP地址复制。`/mcp`保留给Streamable HTTP协议，管理页面不会向协议端点发送请求，也不读取或回填平台令牌。
+左侧「MCP」页面使用 `/integrations/mcp`，展示七类共 43 个工具、权限和模式要求。选择实例可以核对可用能力。`/mcp` 是 Streamable HTTP 的协议入口。页面默认遮挡令牌，仅使用初始管理员令牌登录的会话可主动查看。切到后台、离开页面或 60 秒后清除显示。详见[MCP 连接](mcp.md)。
 
 实例卡片底栏左侧使用本地平台图标，依据 `googleBinding.confirmationState` 和各关联平台的 `confirmationState` 标记待确认项。点击图标组进入账号状态页，查看确认记录与时间。浏览器模式与自动化检测结果不作为人工确认依据。底栏右侧仅显示代理协议、主机及端口，未启用代理时显示“直连”，配置待生效时显示时钟图标。
 
@@ -76,9 +78,9 @@ CPU 使用同一容器启动周期的累计 CPU 时间差除以宿主单调时�
 
 平台令牌以 SHA-256 摘要保存；可按 scope/profile/有效期创建、撤销和轮换。Web 使用 HttpOnly、SameSite=Strict Cookie、CSRF；HTTPS 配置必须开启 Secure。每次 artifact 下载、桌面 HTTP 资源和 WebSocket 都重新检查权限。VNCAuth 每实例独立8字符密码，加密保存在vault，有实例管理权限的用户可在设置页主动查看；每次查看核验主体、profile范围和Web CSRF并记录无秘密的审计，不缓存查看响应。受保护的 noVNC 客户端还可在本人有效人工会话中自动取得该密码完成 VNCAuth：单独核验 Web 登录、CSRF、automate/profile 范围、绑定会话和密码版本，密码只用于内存中的握手，不写入 HTML、URL 或浏览器持久存储。普通查询和 MCP 不返回密码，VNC 认证仍然启用。
 
-VNC 模式每实例只绑定一个目录Google账号；管理员在账号管理或实例详情直接声明已完成登录，无需另开桌面租约。账号对应关系和最近人工确认时间由平台权限及Web CSRF保护，记录 `manually_confirmed/manual_confirmation`，不进行页面检测或读取账号密码；选择目录账号与确认绑定为两个操作。普通 Chrome 通过本地 HTTP/CONNECT 中继使用实例代理（含 HTTP 代理认证与无认证 SOCKS5）；目的地址先做 URL/DNS 私网检查；直连和显式bypass固定预检IP，经过用户配置的可信上游时保留网站域名，由上游负责域名解析与路由，失败不会回退直连。普通启动仅跳过Chrome首次设置页，不连接调试协议或修改页面自动化属性。关闭使用窗口管理器请求本 Chrome 进程正常退出，未确认退出则保留进程和中继，不声称已保存。模式切换通过持久队列执行正常停机、加密快照和同镜像重启；中断保留最新数据，不自动回滚。
+每个实例只绑定一个目录 Google 账号。管理员在账号管理或实例详情直接声明已完成登录，无需另开桌面租约。账号对应关系和最近人工确认时间由平台权限及Web CSRF保护，记录 `manually_confirmed/manual_confirmation`，不进行页面检测或读取账号密码；选择目录账号与确认绑定为两个操作。普通 Chrome 通过本地 HTTP/CONNECT 中继使用实例代理（含 HTTP 代理认证与无认证 SOCKS5）；目的地址先做 URL/DNS 私网检查；直连和显式bypass固定预检IP，经过用户配置的可信上游时保留网站域名，由上游负责域名解析与路由，失败不会回退直连。普通启动仅跳过Chrome首次设置页，不连接调试协议或修改页面自动化属性。关闭使用窗口管理器请求本 Chrome 进程正常退出，未确认退出则保留进程和中继，不声称已保存。模式切换通过持久队列执行正常停机、加密快照和同镜像重启；中断保留最新数据，不自动回滚。
 
-仅自动化兼容模式的 Google 登录分步填写使用单独的受限 Agent 入口。管理员显式选择导入账号后，控制服务从vault读取凭据并沿当前人工租约直接发送，不创建含密码的普通任务；对外仅记录阶段和固定提示。Agent只操作本次打开的Google顶层登录页：填邮箱，等待人工提交邮箱步骤，核对密码页账号后填密码。它不会提交邮箱或密码、处理验证码或备用邮箱，页面和阶段状态也不持有密码；同一页面去重，避免覆盖人工输入。已登录身份检测与表单填写分开，填充完成不代表认证或绑定成功。
+两种模式均已移除 Google 分步填写和页面身份检测。登录、注册、验证码和二次验证在普通 Chrome（VNC）桌面上由用户完成。`expectedAccountId` 检查实例账号的人工确认记录。当前网站身份仍需在桌面核对。详见[账号登录与会话恢复](session-recovery.md#手动登录模式要求与验证记录)。
 
 桌面剪贴板使用当前Web会话及人工租约保护的UTF-8桥接。面板主动读写经桌面网关和Agent送至实例自己的X11 CLIPBOARD，不经过旧RFB的Latin-1文本通道；双方限制128KiB文本，核验CSRF、来源、实例范围、租约和密码版本，不记录或持久保存剪贴板正文。局域网HTTP使用用户在文本框的粘贴和显式复制回退，安全上下文可使用系统复制API，不后台读取本机剪贴板。
 

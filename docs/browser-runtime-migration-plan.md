@@ -6,7 +6,9 @@
 
 ## 交付记录
 
-本地实现及隔离验证已覆盖六阶段。线上实例保持原状态，发布和逐实例迁移见[部署步骤](operations.md#浏览器运行组件发布)。实际参数与默认值以[运行指南](browser-runtime.md)为准。下文保留立项时的范围和验收设计。
+2026 年 12 月 18 日，六个阶段均已完成。控制服务和 Runner 已发布，两个普通 Chrome（VNC）实例已逐一升级。两个实例均报告 Chrome `159.0.8154.107`、签名扩展 `1.1.1` 已连接，密钥环已解锁。详见[发布验证](validation.md#浏览器运行组件发布与实例升级)和[逐实例更新步骤](operations.md#浏览器运行组件发布)。
+
+[运行指南](browser-runtime.md)列出当前默认值、实例授权和操作方法。[界面预览](../README.md#界面预览)使用合成数据。交付记录之后的章节保留立项时的范围和验收设计。
 
 | 阶段 | 本次交付与验证 |
 | --- | --- |
@@ -17,7 +19,7 @@
 | 5. 外部观察与控制 | MCP 图片、单次动作、幂等、互斥、撤权、迟到响应和人工接管测试。外部读取和控制仍需单独授权 |
 | 6. 生产依赖 | 兼容模式改用私有 CDP 管道，Playwright 仅保留在开发依赖中。生产安装目录检查同时禁止 Puppeteer 及两类 core 包 |
 
-2026 年 12 月 18 日完成本地验收。构建、类型检查、241 项单元和集成测试、28 项主机脚本测试及[管理界面回归](../tests/e2e/web.mjs)均通过。Chrome `159.0.8154.107` 的[跨后端测试](../tests/e2e/browser-runtime.ts)通过 15 组检查。另见[权限和视觉测试](../tests/integration/runtime.test.ts)、[Cookie 回滚测试](../apps/browser-agent/src/cookie-transfer.test.ts)与[构建检查](../.github/workflows/runtime.yml)。验收采用合成数据，未验证真实账号是否仍获第三方站点接受。人工登录始终使用普通 Chrome 桌面。
+最终版本通过构建、类型检查、242 项单元和集成测试、28 项主机脚本测试及[管理界面回归](../tests/e2e/web.mjs)。Chrome `159.0.8154.107` 的[跨后端测试](../tests/e2e/browser-runtime.ts)通过 15 组检查。另见[权限和视觉测试](../tests/integration/runtime.test.ts)、[Cookie 回滚测试](../apps/browser-agent/src/cookie-transfer.test.ts)与[构建检查](../.github/workflows/runtime.yml)。验收采用合成数据，未验证真实账号是否仍获第三方站点接受。人工登录始终使用普通 Chrome 桌面。
 
 同一张双色合成图分别测试了内网 `qwen4:latest` 的两种上下文。下表记录每种配置的一次请求，模型服务未单独报告排队时间。加载状态、缓存和并发会影响结果，不能据此判定哪种配置更快。
 

@@ -30,170 +30,186 @@
   <a href="#许可证与第三方声明">License</a>
 </p>
 
-**Chrome Fleet 是一个自托管的浏览器工作台。** 为不同账号保留独立的 Chrome 环境，在中文界面中管理账号、代理、远程桌面和任务。通过 [Chrome Fleet Skill](#安装-chrome-fleet-skill)，在 **Codex 或 Claude Code** 中部署或接入服务；完成网站登录并启用自动化后，用自然语言选择指定账号的浏览器，执行网页操作。
+**Chrome Fleet 是一个自托管的浏览器工作台。** 每个账号有独立的 Chrome 用户目录、代理和远程桌面。你可以在桌面上亲自登录，再让 **Codex 或 Claude Code** 通过 MCP 操作指定实例，也可以从自己的程序调用 REST 或 TypeScript SDK。
 
-账号资料、浏览器用户目录和备份保存在你管理的服务器上。既可以打开桌面亲自操作，也可以通过 MCP 或 REST 执行自动化任务，遇到登录验证时再人工接管。
+新实例默认使用**普通 Chrome（VNC）**。内置签名扩展可以管理标签页、按需导出和导入 Cookie。登录后可以一直留在普通模式，无需安装第三方插件或手动导出文件。
 
 ## 产品概览
 
-| 你想做什么 | Chrome Fleet 提供什么 |
-| --- | --- |
-| 管理多个浏览器环境 | 独立 Chrome 实例、用户目录、代理和桌面密码，按需启动与空闲关闭 |
-| 方便地登录和使用账号 | 账号目录、邮箱和密码查看/复制、Google 账号绑定与人工登录确认；已确认账号直接打开桌面 |
-| 管理 Google 关联平台 | 维护平台地址，在实例详情登记账号 ID、昵称并人工确认登录；账号目录同步展示 |
-| 接入 AI 客户端 | Skill 引导部署或复用服务，自动配置 Codex / Claude Code 的 MCP 连接 |
-| 让 AI 操作指定账号 | MCP 按实例选择浏览器，执行导航、点击、表单填写、文本提取、截图及多步任务 |
-| 随时接手浏览器 | 卡片桌面预览、页内多桌面页签与全屏，缩回卡片保留接管会话，支持新窗口及双向 UTF-8 剪贴板 |
-| 看清运行情况 | 宿主机与各实例的 CPU、内存用量，任务进度、执行结果和历史记录 |
-| 保留和恢复工作环境 | 加密会话导出、完整停机快照、升级前备份，以及旧镜像与快照配对回滚 |
+[![实例卡片展示桌面预览、账号确认状态、接管倒计时以及 CPU 和内存用量](docs/images/screenshots/browser-workspace.png)](docs/images/screenshots/browser-workspace.png)
 
-[![浏览器实例总览：桌面预览、宿主机资源、实例状态与人工接管信息](docs/images/screenshots/browser-workspace.png)](docs/images/screenshots/browser-workspace.png)
+点击预览图进入桌面，点击实例名称进入详情。卡片附有采样时间，停止的实例仍可能显示上一次画面。
 
-*实例总览：卡片显示最近一次桌面画面、采样时间和资源用量，顶部保留已打开桌面的切换入口。*
+| 你想做什么 | 在哪里操作 | 需要什么 |
+| --- | --- | --- |
+| 登录、注册或完成验证 | 账号管理 → 创建或绑定实例 → 打开桌面 | 普通 Chrome，由你在桌面完成 |
+| 打开、切换和关闭标签页 | MCP 或 REST 任务 | 两种模式都支持，普通模式默认允许 |
+| 导出或恢复 Cookie | 会话与备份、MCP 或 REST | 普通模式默认允许全部站点，调用者仍需相应会话权限 |
+| 识别画面、按目标操作表单 | 会话与备份 → 内网视觉 | 普通 Chrome，配置 Ollama 并授权指定网站 |
+| 让外部客户端看图或逐步操作 | MCP 或 REST 桌面接口 | 普通 Chrome，读取与控制分别授权，默认关闭 |
+| 用选择器点击、提取正文、网页截图或迁移站点存储 | 实例设置 → 浏览器模式 | 自动化兼容模式 |
+| 完整备份或回退 | 会话与备份、浏览器更新 | 两种模式都支持，正常停机后制作加密快照 |
 
 ### 让智能体帮你安装
 
-在 Codex 或 Claude Code 中复制以下提示词，让智能体安装 Skill：
+在 Codex 或 Claude Code 中粘贴下面的请求。只安装 Skill 时，用前两段即可。远程部署前，将 `fleet-host` 替换为已配置的 SSH 主机别名。本机 Linux 部署可改为「当前主机」。
 
 ```text
-请为当前使用的智能体安装 Chrome Fleet Skill。
-项目仓库：https://github.com/Scisaga/chrome-fleet
-Skill 目录：skills/chrome-fleet
+请从 https://github.com/Scisaga/chrome-fleet 安装 skills/chrome-fleet。
+先阅读该目录的 SKILL.md 和 references/setup.md，检查 Python 3.10+ 和当前客户端 CLI。
 
-请先阅读该目录的 SKILL.md 和 references/setup.md，检查 Python 3.10+ 和当前客户端 CLI，
-使用随附的 scripts/fleet_skill.py install 安装到当前用户，并从已安装副本进行后续操作。
-完成后告诉我安装位置，以及连接 MCP 服务还需要哪些信息。
+用随附的 scripts/fleet_skill.py install 安装到当前用户。后续使用已安装的副本，
+告诉我安装位置和连接 MCP 所需的信息。
+
+请在 SSH 主机 fleet-host 上复用已有服务。若是首次部署，按当前仓库 README
+的「部署与快速开始」部署新版服务。用已安装的 Skill 注册 MCP，验证连接，
+告诉我管理地址、是否需要重载客户端，以及目标实例支持哪些操作。
 ```
 
-如需同时部署或接入服务，可在提示词末尾追加以下内容。将 `fleet-host` 替换为已配置的 SSH 主机别名；本机 Linux 部署则将目标改为「当前主机」。
-
-```text
-同时在 SSH 主机 fleet-host 上接入 Chrome Fleet：优先复用已有服务；若尚未部署，按项目说明完成首次部署。
-使用已安装的 Skill 为当前客户端注册 MCP 并验证连接，告诉我是否需要重新加载会话，并提供管理界面入口。
-```
-
-安装命令与平台要求见[安装 Chrome Fleet Skill](#安装-chrome-fleet-skill)。接入后，可以继续让智能体「使用 sales@example.test 对应的浏览器打开 https://example.com 并提取标题」。
+[Skill 的安装与连接命令](#安装-chrome-fleet-skill)适用于已有服务。单独运行 `setup` 从零部署时，脚本固定使用迁移前的 `7f0d207`。需要本文的扩展和视觉功能时，请先[从当前源码部署](#部署与快速开始)。已有服务请参考[逐实例更新步骤](docs/operations.md#浏览器运行组件发布)。
 
 ## 界面预览
 
-以下截图由当前前端生成，使用示例账号和演示数据；桌面内容也是合成示例，密码保持遮挡。点击图片可查看原图。
+截图来自当前管理界面。账号、网站、任务和桌面内容均为演示数据，密码保持遮挡。点击图片可看原图。
 
 ### 页内多桌面与卡片预览
 
-点击卡片上的预览图可直接进入 VNC 桌面。已有会话会直接展开，已停止的实例会先启动。点击实例名称进入详情，可启停、重启或修改设置。顶部页签可切换已打开的桌面，工具栏提供剪贴板、全屏和“缩回卡片”。缩回或切换管理菜单后，人工接管继续保留，直到明确结束或会话到期。最近三个桌面保留连接，其他页签切回时重新连接。
+在顶部页签间切换桌面，可使用全屏和双向剪贴板。最近三个桌面保持连接，其他页签在切回时重连。**缩回卡片会保留人工接管**。需要让队列继续时，在桌面工具栏选择「更多 → 结束人工接管」。
 
-[![页内桌面工作区：多桌面页签、连接状态、接管倒计时、剪贴板与缩回卡片](docs/images/screenshots/desktop-workspace.png)](docs/images/screenshots/desktop-workspace.png)
+[![两个打开的桌面页签及当前桌面的剪贴板、缩回卡片和全屏按钮](docs/images/screenshots/desktop-workspace.png)](docs/images/screenshots/desktop-workspace.png)
 
-新镜像为可见的运行中卡片每 5 秒采样，停止实例后显示最后画面及采样时间。旧镜像需先打开桌面，页面会复用有效接管会话的 VNC 画面生成预览；刷新后可只读恢复已有连接，接管仍按原时间到期。预览只保存在内存中。详细规则见[人工接管与桌面预览](docs/session-recovery.md#人工接管信息)。
+### 会话与备份
+
+打开实例的「会话与备份」，先核对「普通 Chrome 扩展」的连接状态、版本和授权范围。图中用域名和 URL 筛选导出的 Cookie，两个条件取交集。「站点状态」包含更多网站存储数据，普通模式下该卡片不可用。完整快照单独操作。
+
+[![已连接的签名扩展、Cookie 导出筛选、不可用的站点状态和完整快照](docs/images/screenshots/session-transfer.png)](docs/images/screenshots/session-transfer.png)
+
+### 实例授权与视觉任务
+
+新镜像默认允许全部站点的 Cookie 读写和标签页管理。管理员可在实例空闲时打开「实例授权」，将 `*` 改为逗号分隔的域名来限制 Cookie 范围，留空可停用。下图额外允许内网模型在 `https://catalog.example.test` 筛选商品并预览结果，外部客户端仍无权查看或操作。视觉任务可限制动作、输入和步数，结束后按验收条件核对结果。
+
+<p align="center">
+  <a href="docs/images/screenshots/runtime-access.png"><img src="docs/images/screenshots/runtime-access.png" width="47%" alt="实例授权示例，允许内网模型操作指定网站，外部权限关闭" /></a>
+  <a href="docs/images/screenshots/vision-task.png"><img src="docs/images/screenshots/vision-task.png" width="47%" alt="视觉任务示例，输入台灯，限制为点击和填写文本，最多八步" /></a>
+</p>
+
+<details>
+<summary>展开账号管理、平台关联和登录确认</summary>
 
 ### 账号管理
 
-集中查看邮箱、辅助邮箱、关联实例与登录确认状态。已确认登录的账号显示“打开桌面”，未确认账号保留登录入口。人工确认后，确认按钮改为“更新登录确认”，用于重新核对后更新记录和时间。
+账号目录可以新增账号、查看绑定、展开关联平台，并从未绑定的账号创建 Chrome 实例。新增账号不会触发网站登录。
 
-[![账号管理：示例邮箱、密码查看、登录状态与打开桌面操作](docs/images/screenshots/account-directory.png)](docs/images/screenshots/account-directory.png)
+[![账号目录中的已绑定账号、待确认账号和待创建实例的账号](docs/images/screenshots/account-directory.png)](docs/images/screenshots/account-directory.png)
 
-### 任务中心
+### 平台管理
 
-查看任务状态、按小时汇总的任务分布和执行记录，按时间范围定位操作，继续查看对应任务的进度与结果。
+为关联平台维护首页、账号设置页和登录入口。在实例的「账号状态」登记该平台的账号 ID 和昵称。
 
-[![任务中心：时间密度、任务筛选与执行记录](docs/images/screenshots/task-center.png)](docs/images/screenshots/task-center.png)
+[![Google、GitHub、Bilibili 和 X 的示例平台地址及启用状态](docs/images/screenshots/platforms.png)](docs/images/screenshots/platforms.png)
+
+### 账号绑定和登录确认
+
+在普通 Chrome 桌面登录并核对实际账号后，点击「确认已登录」。这个操作只保存人工确认记录，保留浏览器模式和桌面会话。
+
+[![Google 账号绑定、人工确认入口和关联平台的独立确认记录](docs/images/screenshots/account-login.png)](docs/images/screenshots/account-login.png)
+
+</details>
 
 <details>
-<summary>查看更多界面：账号登录、实例设置与浏览器更新</summary>
-
-### 账号绑定与登录确认
-
-在实例页查看、复制已绑定邮箱和密码，进入普通 Chrome 桌面完成登录，再保存人工确认。需要网页任务时，可在实例设置中单独启用自动化。
-
-[![实例账号状态：账号绑定、邮箱复制、遮挡密码和人工登录确认](docs/images/screenshots/account-login.png)](docs/images/screenshots/account-login.png)
+<summary>展开实例设置、任务中心和受控更新</summary>
 
 ### 实例设置
 
-按实例调整浏览器模式、启动策略、资源与网络代理，查看或管理远程桌面密码。
+在此调整启动策略、VNC 密码、实例代理和浏览器模式。空闲自动关闭仅适用于自动化兼容模式，普通 Chrome 需手动停止。切换模式会正常关闭 Chrome、创建加密恢复点，再以同一用户目录重启。
 
-[![实例设置：浏览器模式、启动策略、资源与代理配置](docs/images/screenshots/instance-settings.png)](docs/images/screenshots/instance-settings.png)
+[![普通 Chrome 模式、启动策略、桌面密码和实例代理](docs/images/screenshots/instance-settings.png)](docs/images/screenshots/instance-settings.png)
+
+### 任务中心
+
+按日期和实例查看任务分布，打开记录核对执行结果或等待人工处理的原因。结果未知时先检查实际页面，避免重复提交。
+
+[![一周的分时任务分布、正在识别画面的任务和等待人工处理的记录](docs/images/screenshots/task-center.png)](docs/images/screenshots/task-center.png)
 
 ### 浏览器受控更新
 
-先验证候选版本，再备份并逐个升级。查看每个实例的升级结果，必要时按配对恢复点回滚。
+平台页展示更新策略和已验证版本。全量更新跳过普通 Chrome（VNC），需进入目标实例的「浏览器更新」单独升级。回退时使用配套旧镜像和升级前快照。
 
-[![浏览器更新：平台策略、可用版本与更新恢复记录](docs/images/screenshots/browser-updates.png)](docs/images/screenshots/browser-updates.png)
+[![维护时段、已验证版本和更新恢复入口](docs/images/screenshots/browser-updates.png)](docs/images/screenshots/browser-updates.png)
 
 </details>
 
 ## 部署与快速开始
 
-需要 **Linux x86_64、Docker Engine（非 rootless）、Docker Compose 和 Python 3**。先启动 Docker，并确保当前用户有 Docker 访问权限；宿主需提供 `iptables`、`iptables-restore`、`flock` 和 `DOCKER-USER` 链。
+需要 **Linux x86_64、Docker Engine（非 rootless）、Docker Compose 和 Python 3**。先启动 Docker，并确保当前用户有 Docker 访问权限。宿主需提供 `iptables`、`iptables-restore`、`flock` 和 `DOCKER-USER` 链。
 
 ```bash
 git clone https://github.com/Scisaga/chrome-fleet.git
 cd chrome-fleet
 sudo ./scripts/fleet init
+```
+
+首次 `init` 会创建 `.env` 和独立的数据目录。请在首次构建前检查根目录的 `.env`。如果 Google 软件源不再提供模板中的 `CHROME_VERSION`，请按[浏览器镜像说明](docker/browser/README.md)选择可用的确切版本。内网视觉可选，按[模型配置和自检](docs/browser-runtime.md#内网模型与外部控制)填写 `LLM_URL` 等参数。留空仍可管理标签页和传输 Cookie。
+
+需要从其他设备访问时，在初始化后、启动服务前调整 `.env` 中的 `FLEET_BIND_ADDRESS`、`FLEET_PUBLIC_URL` 和 `FLEET_ALLOWED_ORIGINS`。完整配置、HTTPS、重启后的防火墙恢复与排错见[部署与运维](docs/operations.md)。
+
+```bash
 sudo ./scripts/fleet firewall
 docker compose --profile build build
 docker compose up -d
 sudo ./scripts/fleet doctor
 ```
 
-首次 `init` 会创建 `.env` 和独立的数据目录。默认管理地址是 **http://127.0.0.1:8080**，数据目录是 `/var/lib/chrome-fleet`。
+默认管理地址是 **http://127.0.0.1:8080**，数据目录是 `/var/lib/chrome-fleet`。
 
-首次登录使用初始化输出的**平台令牌文件**，默认位于：
-
-```text
-/var/lib/chrome-fleet/secrets/admin-token
-```
-
-在服务器本地读取该文件，将令牌填入登录页面。如果修改了 `FLEET_DATA_ROOT`，令牌路径随数据目录变化。
-
-需要从其他设备访问时，在初始化后、启动服务前调整 `.env` 中的 `FLEET_BIND_ADDRESS`、`FLEET_PUBLIC_URL` 和 `FLEET_ALLOWED_ORIGINS`。完整配置、HTTPS、重启后的防火墙恢复与排错见[部署与运维](docs/operations.md)。
+首次登录需要**平台令牌**。初始化命令会显示令牌文件的位置，默认是 `/var/lib/chrome-fleet/secrets/admin-token`。在服务器本地读取该文件，将令牌填入登录页面。如果修改了 `FLEET_DATA_ROOT`，令牌路径随数据目录变化。
 
 ### 从第一个账号开始
 
-1. 在“账号管理”新增已有账号的邮箱、密码和选填辅助邮箱。
-2. 从该账号行点击“创建 Chrome 实例”，配置名称、代理及资源。
-3. 新实例默认使用普通 Chrome / VNC。打开 Google 登录桌面，人工完成登录和验证。
-4. 回到账号状态或账号管理，点击“确认已登录”。系统保存人工记录，浏览器模式和桌面会话保持不变。需要自动化时，在实例设置中单独切换；Google 可能要求重新验证登录。
-5. 日常使用时点击“打开桌面”，或通过 MCP 向这个实例提交网页任务。
+1. 在「账号管理」添加已有账号的邮箱、密码和选填的辅助邮箱，从该行创建 Chrome 实例或绑定已有实例。
+2. 确认实例正在使用「VNC · 普通 Chrome」。旧实例若在自动化兼容模式，先在「实例设置 → 浏览器模式」切回普通 Chrome，再打开登录桌面。
+3. 在桌面上亲自完成登录、验证码和二次验证，核对邮箱后回到「账号状态」点击「确认已登录」。这只记录人工确认时间，网站仍可能要求重新验证。
+4. 在桌面工具栏选择「更多 → 结束人工接管」。打开「会话与备份」检查扩展连接，即可通过 MCP 管理标签页或[自动导出 Cookie](#自动导出-cookie)。如需使用选择器，再单独切到自动化兼容模式。
 
-账号绑定、人工确认与网站实际登录状态分别记录。首次登录、验证码和二次验证需要人工完成；保留用户目录也不保证网站永远不要求重新登录。详细流程见[账号登录与会话恢复](docs/session-recovery.md#google-人工登录与实例绑定)。
-
-需要管理通过 Google 首次创建的平台账号时，先在“平台管理”配置平台地址，再到实例“账号状态”登记关联并人工确认。Bilibili、GitHub 和 X 的地址示例及操作说明见[关联平台与人工确认](docs/session-recovery.md#google-关联平台与人工确认)。
+同一个 Google 账号关联其他平台时，先在「平台管理」维护地址，再到实例的「账号状态」登记并分别确认。参见[账号登录与会话恢复](docs/session-recovery.md#google-人工登录与实例绑定)和[关联平台示例](docs/session-recovery.md#google-关联平台与人工确认)。
 
 ## 通过 MCP 让 AI 操作浏览器
 
-MCP 已集成在管理服务中。使用 Streamable HTTP 时，直接填写以下信息，无需额外启动 MCP 进程；下方 Skill 接入则通过 stdio 桥接同一服务，支持 SSH 远端，令牌留在服务端。
+控制服务内置 MCP。直接连接时使用 **Streamable HTTP**，服务地址为 `http://127.0.0.1:8080/mcp` 或实际管理地址加 `/mcp`。本机和局域网都需要 `Authorization: Bearer <平台访问令牌>`。建议为客户端签发只覆盖目标实例和所需操作的令牌。使用初始管理员令牌登录的用户可在「MCP」页临时显示并复制令牌。
 
-| 配置项 | 填写内容 |
-| --- | --- |
-| 传输方式 | Streamable HTTP |
-| 服务地址 | `http://127.0.0.1:8080/mcp`，远程部署时替换为实际管理地址加 `/mcp` |
-| 认证方式 | Bearer Token |
-| 令牌 | 与管理页面登录相同的平台访问令牌，也可使用限制了实例与权限的独立令牌 |
+左侧「MCP」页可复制地址，并可搜索 **7 类 43 个工具**。在「查看实例能力」选择实例，核对各工具的模式和权限要求。[Skill](#安装-chrome-fleet-skill) 也可通过 stdio 桥接同一服务，SSH 接入时令牌留在服务端。
 
-本机和局域网访问 MCP 都需要令牌。使用初始管理员令牌登录后，可在“MCP”页点击“显示令牌”并复制。若客户端使用请求头配置，填写 `Authorization: Bearer <平台访问令牌>`。
-
-管理页面左侧的“MCP”提供服务地址复制、搜索以及 **7 类、43 个工具**的说明和权限标记。
-
-[![MCP 接入：服务地址、认证说明及工具目录](docs/images/screenshots/mcp-integration.png)](docs/images/screenshots/mcp-integration.png)
+[![MCP 服务地址、已遮挡的令牌、实例选择和工具目录](docs/images/screenshots/mcp-integration.png)](docs/images/screenshots/mcp-integration.png)
 
 ### 按账号选择浏览器
 
-连接后，可以对 AI 说：
+> 找到 research@example.test 对应的 Chrome，在新标签页打开 https://example.com，等任务完成后列出该实例的标签页。只操作这个账号。
 
-> 找到 sales@example.test 对应的 Chrome，打开 https://example.com，提取页面标题。只操作这个账号对应的实例，完成后返回结果。
+1. 用 `profiles_list` 分页比对 `googleBinding.email` 或 `accounts[].expectedIdentity`。只有唯一匹配时才继续。
+2. 用 `profiles_get` 检查 `profileId`、`browserMode` 和 `capabilities.tabs`。新版普通 Chrome 可以直接执行。
+3. 调用 `browser_page_open`，用返回的 `jobId` 调用 `jobs_get` 等待成功。再提交 `browser_pages_list`，查询第二个任务的结果。标签页操作需要 `automate`，读取任务需要 `read`。
 
-对应的调用流程是：
+### 自动导出 Cookie
 
-1. `profiles_list` 分页查询实例，根据 `googleBinding.email` 或 `accounts[].expectedIdentity` 找到账号绑定。
-2. `profiles_get` 确认目标 `profileId`、浏览器模式和账号记录。
-3. 使用 `browser_navigate`、`browser_click`、`browser_fill`、`browser_extract` 等单步工具，或用 `jobs_submit` 提交多步任务。
-4. 根据返回的 `jobId`，通过 `jobs_get` 查询进度与结果。
+授权客户端可直接提交导出任务，浏览器无需打开目标网站。下面是 MCP `tools/call` 的 `params` 示例。请替换示例实例 ID 及筛选条件，仅选择业务所需的站点。
 
-普通 Chrome（VNC）可通过签名扩展管理标签页和自动导出 Cookie，默认覆盖全部站点。内网视觉和外部桌面控制需要单独授权。定位器、网页截图与站点状态迁移需要**自动化模式**。工具操作继续使用该实例的用户目录和网站会话；有人工接管时，先完成人工操作并结束接管，再继续自动化。
+```json
+{
+  "name": "cookies_export",
+  "arguments": {
+    "profileId": "cf_00000000-0000-4000-8000-000000000001",
+    "domains": ["example.test"],
+    "urls": ["https://example.test/shop"]
+  }
+}
+```
 
-### 简单例子：打开网页并提取标题
+提交需要 `session:read`。用 `jobs_get` 查询返回的 `jobId`，成功后从 `result.artifactId` 取得文件编号。通过 `GET /api/v1/artifacts/{artifactId}/download` 下载 JSON 时，还需 `read` 和目标实例权限。MCP 不返回 Cookie 正文。服务端加密保存文件，下载后应按登录凭证保管。[运行指南](docs/browser-runtime.md#自动导出-cookie)包含 SDK 示例、授权范围和导入预检。
 
-以下 JSON 是 MCP `tools/call` 的 `params`，由已连接的客户端发送。也可以直接使用上面的自然语言指令，让 AI 完成这些调用。ID 均为示例，请替换为查询返回的实际值。
+<details>
+<summary>自动化兼容模式示例 · 打开网页并提取主标题</summary>
+
+下面的 `jobs_submit` 示例使用 CSS 选择器，须先确认 `browserMode` 为 `automation`。将示例 ID 替换为实际查询值。
 
 ```json
 {
@@ -209,7 +225,7 @@ MCP 已集成在管理服务中。使用 Streamable HTTP 时，直接填写以�
 }
 ```
 
-提交后取得 `jobId`，再查询执行结果：
+用返回的 `jobId` 查询进度和结果。
 
 ```json
 {
@@ -220,70 +236,71 @@ MCP 已集成在管理服务中。使用 Streamable HTTP 时，直接填写以�
 }
 ```
 
-需要在执行前要求账号已人工确认时，为 `jobs_submit` 或单步网页工具增加 `expectedAccountId`，取目标实例的 `accounts[].id`。它与目录绑定中的 `googleBinding.accountId` 不同，不能互换；尚未人工确认时，任务会等待人工处理；系统不访问账户页面。
+需要检查人工确认记录时，在支持该字段的工具上指定 `expectedAccountId`，值取实例的 `accounts[].id`。目录的 `googleBinding.accountId` 不能代替它。缺少确认时任务会等待人工处理，服务不会访问网站核实当前身份。
+
+</details>
 
 ### 常用操作
 
-| 需求 | 工具示例 |
+| 需求 | MCP 工具 |
 | --- | --- |
-| 查询或启停指定 Chrome | `profiles_list`、`profiles_get`、`profiles_start`、`profiles_stop` |
-| 浏览和操作网页 | `browser_navigate`、`browser_click`、`browser_fill`、`browser_extract`、`browser_screenshot` |
-| 编排步骤、查看执行结果 | `jobs_submit`、`jobs_get` |
-| 接手验证、恢复等待任务 | `manual_session_open`、`manual_session_close`、`jobs_resume` |
-| 导出会话或创建恢复点 | `cookies_export`、`storage_state_export`、`profiles_backup` |
+| 查看或启停实例 | `profiles_list`、`profiles_get`、`profiles_start`、`profiles_stop` |
+| 管理标签页 | `browser_pages_list`、`browser_page_open`、`browser_navigate`、`browser_page_switch`、`browser_page_close` |
+| 导入会话或完整备份 | `cookies_import`、`storage_state_import`、`profiles_backup` |
+| 内网模型识别和操作 | `vision_read`、`vision_run` |
+| 外部客户端观察和逐步操作 | `desktop_observe`、`desktop_control_open`、`desktop_step`、`desktop_control_close` |
+| 使用定位器或网页截图 | `browser_click`、`browser_fill`、`browser_extract`、`browser_screenshot` |
+| 提交多步任务、查询或恢复 | `jobs_submit`、`jobs_get`、`jobs_resume` |
+| 开始或结束人工接管 | `manual_session_open`、`manual_session_close` |
 
-工具按令牌权限和实例范围校验。网页操作返回任务编号，断开 MCP 不会取消已提交任务；若结果未知，应先核查实际页面，避免重复提交。网站密码、验证码和二次验证通过人工桌面处理。
-
-当前 MCP 使用适用于本机及显式授权 LAN / WireGuard 的 Bearer 模式，尚未提供完整公网 OAuth。完整工具表、客户端代码与可选 stdio 接入见 [MCP 使用文档](docs/mcp.md)。
+MCP 断线后已提交的任务仍可执行。遇到 `outcome_unknown` 先核对页面，避免重复操作。当前 Bearer 接入适用于本机及明确授权的局域网或 WireGuard 客户端，尚未提供完整公网 OAuth。详见 [MCP 权限和客户端示例](docs/mcp.md)。
 
 ## 安装 Chrome Fleet Skill
 
-[`chrome-fleet` Skill](skills/chrome-fleet/SKILL.md) 将首次部署、MCP 配置和日常账号浏览器操作放在同一工作流中。支持 **Codex 与 Claude Code**，客户端可运行在 Linux、macOS、WSL 或原生 Windows；macOS、Windows 通过 SSH 连接 Linux 服务。
+[`chrome-fleet` Skill](skills/chrome-fleet/SKILL.md) 将首次部署、MCP 配置和日常账号浏览器操作放在同一工作流中。支持 **Codex 与 Claude Code**，客户端可运行在 Linux、macOS、WSL 或原生 Windows。macOS、Windows 通过 SSH 连接 Linux 服务。
 
-客户端先准备 **Python 3.10+**、对应 AI 客户端 CLI；远程使用还需 OpenSSH、已配置的 SSH 密钥和已核实的主机记录。无需在客户端安装 Node.js。
+客户端先准备 **Python 3.10+**、对应 AI 客户端 CLI。远程使用还需 OpenSSH、已配置的 SSH 密钥和已核实的主机记录。无需在客户端安装 Node.js。
 
-从源码目录安装 Skill，选择 `codex`、`claude` 或 `both`：
+在源码目录里运行安装命令。`--client` 可以选 `codex`、`claude` 或 `both`。
 
 ```bash
 python3 skills/chrome-fleet/scripts/fleet_skill.py install --client codex
 ```
 
-随后用**已安装副本**接入，避免 MCP 配置依赖源码目录。Codex 本机 Linux 示例：
+随后用**已安装副本**接入，避免 MCP 配置依赖源码目录。以下命令让本机 Linux 上的 Codex 接入已部署的服务。
 
 ```bash
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py setup --client codex --target local
 ```
 
-Claude Code 的 SSH 远端示例，`fleet-host` 替换为你的 SSH 主机别名：
+通过 Claude Code 接入远端服务时，将 `fleet-host` 替换为你的 SSH 主机别名。
 
 ```bash
 python3 skills/chrome-fleet/scripts/fleet_skill.py install --client claude
 python3 ~/.claude/skills/chrome-fleet/scripts/fleet_skill.py setup --client claude --target ssh --ssh-host fleet-host
 ```
 
-原生 Windows PowerShell 在源码目录中使用 `py -3` 安装，然后运行已安装副本：
+在原生 Windows 的 PowerShell 中，用 `py -3` 安装并运行已安装的副本。
 
 ```powershell
 py -3 .\skills\chrome-fleet\scripts\fleet_skill.py install --client codex
 py -3 "$HOME\.agents\skills\chrome-fleet\scripts\fleet_skill.py" setup --client codex --target ssh --ssh-host fleet-host
 ```
 
-`setup` 先识别并复用已有服务。新部署支持 Ubuntu 22.04/24.04/26.04 LTS、Debian 12/13 amd64，要求 systemd、rootful Docker 和 root 或免交互 sudo；会补齐缺失依赖，使用固定服务提交，并通过临时空白 Chrome 完成运行验收。已有服务不会被初始化、升级或重启。
+`setup` 先识别并复用已有服务。新部署支持 Ubuntu 22.04/24.04/26.04 LTS、Debian 12/13 amd64，要求 systemd、rootful Docker 和 root 或免交互 sudo。脚本会补齐缺失依赖，使用固定服务提交，并通过临时空白 Chrome 完成运行验收。已有服务不会被初始化、升级或重启。
 
-配置自动注册到当前用户，保留其他 MCP 配置；按输出提示重新加载客户端会话后使用。Windows 与 WSL 需分别注册。连接元数据位于 `~/.chrome-fleet/skill/`，不保存 Token；SSH 接入使用服务端现有凭据，默认与管理页相同的管理员身份。
+配置自动注册到当前用户，保留其他 MCP 配置。按输出提示重新加载客户端会话后使用。Windows 与 WSL 需分别注册。连接元数据位于 `~/.chrome-fleet/skill/`，不保存 Token。SSH 接入使用服务端现有凭据，默认与管理页相同的管理员身份。
 
-接入后可以对 AI 说：
+重新加载客户端后，可以用[按账号选择浏览器的示例](#按账号选择浏览器)验证新版服务。
 
-> 使用 chrome-fleet，找到 sales@example.test 对应的浏览器，打开 https://example.com 并提取主标题。只操作这个账号，查询任务完成后返回结果。
-
-需要人工登录或验证码时，在同一实例的桌面完成，结束人工接管后继续原任务。管理页与 MCP 应使用相同平台凭据。查看连接或打开管理入口：
+需要手动登录或验证时，先确认该实例处于普通 Chrome（VNC）模式。管理页与 MCP 使用同一平台凭据才能共用人工会话。以下命令可诊断连接或打开管理入口。
 
 ```bash
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py doctor --name chrome-fleet
 python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py desktop --name chrome-fleet
 ```
 
-`desktop` 为 SSH 目标维持前台转发；Ctrl+C 只关闭本次转发。`doctor` 默认只诊断，显式添加 `--runtime` 才创建空白验收浏览器。详细参数、人工接管与故障处理见 [Skill 安装接入](skills/chrome-fleet/references/setup.md)、[按账号操作](skills/chrome-fleet/references/usage.md)、[排错指南](skills/chrome-fleet/references/troubleshooting.md)。
+`desktop` 为 SSH 目标维持前台转发。Ctrl+C 只关闭本次转发。`doctor` 默认只诊断，显式添加 `--runtime` 才创建空白验收浏览器。详细参数、人工接管与故障处理见 [Skill 安装接入](skills/chrome-fleet/references/setup.md)、[按账号操作](skills/chrome-fleet/references/usage.md)、[排错指南](skills/chrome-fleet/references/troubleshooting.md)。
 
 ## 技术栈与架构
 
@@ -294,21 +311,24 @@ python3 ~/.agents/skills/chrome-fleet/scripts/fleet_skill.py desktop --name chro
 | 管理界面 | React 19 · Vite 7 · TypeScript 5.9 | 账号、实例、远程桌面和任务管理 |
 | 控制服务 | Node.js 24 LTS · Fastify 5 | 身份认证、实例授权、任务编排与更新调度 |
 | AI 接入 | MCP SDK 1.32 · Streamable HTTP / stdio | 向 AI 提供 43 个工具，复用 REST 的权限和队列 |
-| 浏览器与桌面 | Chrome · MV3 · CDP · noVNC | 普通 Chrome 人工桌面与自动化模式切换 |
+| 浏览器与桌面 | Chrome · MV3 · Native Messaging · noVNC | 普通 Chrome 桌面、Cookie 与标签页，自动化兼容模式使用私有 CDP 管道 |
+| 视觉任务 | X11 · Ollama | 按已授权的网页来源观察画面和执行受限操作 |
 | 持久化 | SQLite WAL · AES-256-GCM | 保存任务状态、账号目录及加密凭据与备份 |
 | 运行与隔离 | Docker Compose · Linux x86_64 | 实例生命周期、独立用户目录与网络规则 |
 
 ```mermaid
 flowchart LR
-  Web[Web / REST] --> Control[Control Plane]
+  UI[Web / REST] --> Control[Control Plane]
   AI[AI / MCP] --> Control
-  Control -->|生命周期| Runner
-  Control -->|网页任务与桌面| Agent[Browser Agent]
-  Runner --> Chrome[独立 Chrome 实例]
-  Agent --> Chrome
+  Control --> Runner --> Docker[Docker Engine]
+  Control <--> Agent[Browser Agent]
+  Agent <-->|Native Messaging| Extension[签名 MV3 扩展]
+  Agent <-->|私有 CDP 管道| Automation[自动化兼容模式]
+  Agent <-->|X11| Desktop[实例桌面]
+  Control <-->|内网视觉| Model[Ollama]
 ```
 
-组件关系、固定依赖版本与数据布局见[架构与版本](docs/architecture.md)。
+生产镜像不包含 Playwright、Puppeteer 或对应的 core 包。Playwright 仅用于开发、测试和生成文档截图。组件关系、固定依赖版本与数据布局见[架构与版本](docs/architecture.md)。
 
 ## 更多文档
 
@@ -321,6 +341,7 @@ flowchart LR
 | [浏览器运行方式与视觉任务](docs/browser-runtime.md) | 自动导出、扩展权限、内网模型与外部桌面控制 |
 | [账号登录与会话恢复](docs/session-recovery.md) | 人工登录、账号确认、Cookie、网站存储及完整快照 |
 | [架构与版本](docs/architecture.md) | 组件、数据目录、固定依赖版本及运行机制 |
+| [浏览器迁移与发布记录](docs/browser-runtime-migration-plan.md#交付记录) | 六阶段验收、模型实测与依赖清理 |
 | [验证记录](docs/validation.md) / [界面验证](docs/validation-ui.md) | 已覆盖的检查、验收记录与现有限制 |
 | [项目 Logo](docs/images/brand/logo.svg) / [产品横幅](docs/images/brand/hero.svg) | 与管理界面一致的 SVG 品牌素材 |
 
@@ -332,27 +353,30 @@ flowchart LR
 ```bash
 npm ci
 npm run build
+npm run check
 npm test
 ```
 
-`npm run dev` 启动控制服务；需要先初始化运行数据并准备 Runner 与浏览器镜像。前端开发可运行 `npm run dev -w @chrome-fleet/web`。
+`npm run dev` 启动控制服务。需要先初始化运行数据并准备 Runner 与浏览器镜像。前端开发可运行 `npm run dev -w @chrome-fleet/web`。
 
-Skill 使用 Python 标准库，可单独运行隔离测试，不需要启动 Docker、连接真实账号或安装 AI 客户端：
+Skill 使用 Python 标准库，可单独运行隔离测试，无需启动 Docker、连接真实账号或安装 AI 客户端。
 
 ```bash
 python3 -W error::ResourceWarning -m unittest discover -s skills/chrome-fleet/tests -v
 ```
 
-GitHub Actions 在 Linux、macOS、Windows 上运行客户端辅助脚本检查；真实服务部署与 Chrome 运行时验收需另在专用 Ubuntu/Debian 主机执行，不能用这些隔离测试代替。
+GitHub Actions 在 Linux、macOS、Windows 上运行客户端辅助脚本检查。真实服务部署与 Chrome 运行时验收需另在专用 Ubuntu/Debian 主机执行，不能用这些隔离测试代替。
 
-README 截图使用真实前端和独立的合成数据生成，不连接运行中的账号或浏览器：
+用以下命令重新生成 12 个场景的中英文截图。脚本使用本地构建和只读演示数据，无需连接运行中的服务。
 
 ```bash
 npm run build -w @chrome-fleet/web
 node scripts/capture-readme-screenshots.mjs
 ```
 
-截图脚本需要可用的 Chromium、系统浏览器依赖及中文字体；也可通过 `FLEET_QA_CHROME` 指定 Chrome 可执行文件。脚本同时生成中文截图和英文标签的文档预览，分别位于 `docs/images/screenshots/` 和其中的 `en/` 目录。当前产品管理界面仍为中文。
+截图脚本需要 Chromium、浏览器系统依赖和中文字体。可运行 `npx playwright install chromium` 安装测试浏览器，或用 `FLEET_QA_CHROME` 指向本地 Chrome。
+
+脚本同时生成中文截图和英文标签的文档预览，分别位于 `docs/images/screenshots/` 和其中的 `en/` 目录。当前产品管理界面仍为中文。脚本校验示例邮箱、空密码、工具数量及中英文标签后写入 24 张图片，检查报告位于 `.tools/readme-screenshots-report.json`。
 
 原始需求见 [BUILD_PROMPT.md](BUILD_PROMPT.md)。
 
@@ -360,11 +384,11 @@ node scripts/capture-readme-screenshots.mjs
 
 ## 许可证与第三方声明
 
-本项目采用 [Apache License 2.0](LICENSE)，版权声明见 [NOTICE](NOTICE)。允许商业使用、修改与分发，并包含明确的专利授权条款；再分发时需保留许可证及适用声明，并标注修改。
+本项目采用 [Apache License 2.0](LICENSE)，版权声明见 [NOTICE](NOTICE)。允许商业使用、修改与分发，并包含明确的专利授权条款。再分发时需保留许可证及适用声明，并标注修改。
 
-第三方依赖和素材保留各自许可证及版权声明：
+第三方依赖和素材保留各自的许可证及版权声明。
 
-- [MCP Logo：MIT 许可及来源](apps/web/public/notices/mcp-logo.txt)。
-- [DejaVu Sans Mono 字体：Bitstream Vera / DejaVu 许可](apps/web/public/fonts/dejavu-sans-mono.LICENSE.txt)。
+- [MCP Logo 的 MIT 许可及来源](apps/web/public/notices/mcp-logo.txt)。
+- [DejaVu Sans Mono 字体的 Bitstream Vera / DejaVu 许可](apps/web/public/fonts/dejavu-sans-mono.LICENSE.txt)。
 
 Google Chrome、noVNC 和其他第三方组件的许可由各自项目提供。

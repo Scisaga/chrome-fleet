@@ -13,15 +13,26 @@
 
 ## 执行并核实结果
 
-网页任务需要自动化模式。使用 `browser_navigate`、`browser_click`、`browser_fill`、`browser_extract` 等单步工具，或 `jobs_submit` 编排多步任务。账号敏感操作在 schema 支持时传入已确认的 `expectedAccountId`，由服务端检测目标身份。
+执行前用 `profiles_get` 核对 `browserMode` 和 `capabilities`，并检查工具所需的令牌权限。旧版服务可能没有能力字段，以实际工具清单和服务版本为准。
 
-所有网页工具，包括页面列表、文本提取和截图，均先返回 `jobId`。使用 `jobs_get` 查询至完成或需要人工处理，按需间隔轮询；返回实际结果或错误，并保留任务 ID 便于继续查询。任务被接受不等于已执行完成，MCP 断线不等于任务取消。
+| 请求 | 选择 |
+| --- | --- |
+| 列出、打开、切换、导航或关闭标签页 | 新版普通 Chrome 在 `capabilities.tabs.available` 时即可调用 `browser_pages_list`、`browser_page_open`、`browser_page_switch`、`browser_navigate` 和 `browser_page_close`。自动化兼容模式也支持 |
+| 用户明确要求传输会话 | 先检查 `cookiesRead` 或 `cookiesWrite`、站点范围和会话权限。仅返回任务状态和文件引用，不在聊天中输出 Cookie。包含 localStorage 或 IndexedDB 的站点状态需要自动化兼容模式 |
+| 读取已授权的画面或操作普通表单 | 普通 Chrome 的 `vision_read`、`vision_run` 使用配置的内网模型。外部客户端的 `desktop_observe` 与逐步控制需要独立授权。不得自行扩大来源和权限 |
+| 使用网页选择器、提取 DOM 文本、拍摄网页截图 | 自动化兼容模式，使用 `browser_click`、`browser_fill`、`browser_extract`、`browser_screenshot` 或 `jobs_submit` |
 
-示例用户请求：
+账号敏感操作在工具支持时传入已确认的 `expectedAccountId`。该条件检查人工确认记录，不能核验网站当前登录身份。
+
+标签页、网页步骤、会话传输和内网视觉任务均先返回 `jobId`。使用 `jobs_get` 查询至完成或需要人工处理，按需间隔轮询。记录实际结果和任务 ID。MCP 断线后任务仍可继续。外部观察和逐步动作直接返回结果，每步要重新观察并使用最新的 `frameId` 和幂等键。
+
+例如，用户要求只在 research@example.test 对应的浏览器打开 https://example.com 并列出标签页。找到唯一实例并核对能力后，用 `browser_page_open` 传入 `profileId` 和 `url`，查询任务直至成功，再提交 `browser_pages_list` 并查询第二个结果。
+
+以下为需要自动化兼容模式的示例。
 
 > 找到 sales@example.test 对应的浏览器，打开 https://example.com 并提取主标题，只操作这个账号。
 
-确定实际实例 ID 后，调用 `jobs_submit` 的示例参数：
+确定实际实例 ID 后，可用下列参数调用 `jobs_submit`。
 
 ```json
 {
@@ -38,11 +49,11 @@ ID 为示例，调用时使用查询结果。随后将返回的 `jobId` 传给 `
 
 ## 人工接管与恢复
 
-`waiting_for_human`：
+任务进入 `waiting_for_human` 时，按下列步骤处理。
 
-1. 读取任务给出的原因，让用户在同一实例处理登录、验证码或身份确认。需要接管时调用 `manual_session_open`，保存返回的 `sessionId` 与 `desktopPath`。
+1. 先检查暂停原因和目标实例的实际模式。手动登录、注册、验证码和二次验证一律用普通 Chrome（`browserMode: "vnc"`）。若在自动化兼容模式，先处理阻塞队列，按管理界面的模式切换流程回到普通 Chrome。已执行部分步骤的任务不能跨模式继续。确认模式后再调用 `manual_session_open`，保存 `sessionId` 和 `desktopPath`。
 2. 远程服务使用本 Skill 的 `desktop` 命令提供可达的管理入口；将返回的相对路径与可达管理地址组合。管理页必须以与 MCP 相同的平台凭据身份登录，其他身份不能直接使用此租约。
-3. 用户完成操作后，用 `manual_session_close` 结束该人工会话；需要账号前置确认时，请用户在实例详情中保存人工登录确认，再用 `jobs_resume` 恢复原任务。已有人工租约占用时，不反复申请新租约或创建另一个浏览器。
+3. 用户完成操作后，用 `manual_session_close` 结束人工会话。缩回卡片仍保留会话。需要账号前置确认时，请用户在实例详情保存人工登录确认。只有原任务仍可继续时才调用 `jobs_resume`。已有人工租约占用时，不反复申请新租约或创建另一个浏览器。
 
 `outcome_unknown` 表示外部操作可能已经发生。保留原任务，先在桌面或只读页面查询中核实结果；不要调用 `jobs_resume` 或重新提交来试探。若核实后确需重做，说明已知结果并按用户授权执行。
 

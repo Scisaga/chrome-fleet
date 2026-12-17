@@ -2,7 +2,7 @@
 
 浏览器镜像固定 Node.js 24.22.0 和所选官方 Chrome 版本，默认有界面。UID/GID 为 1000:1000，`/state/chrome` 是唯一持久化上下文，`/state/keyrings` 由实例私有 D-Bus/gnome-keyring 管理，`/state/downloads` 保存下载工作文件。Chrome 保持沙箱启用并使用 `--password-store=gnome-libsecret`；启动前检查 Secret Service 解锁与读写探针，兼容测试进一步检查 Chrome 实际加密密钥和停止重建后的 HttpOnly Cookie。
 
-构建普通 Google Chrome：
+以下为普通 Google Chrome 的构建示例。版本号与[环境模板](../../.env.example)一致。若软件源已移除该版本，请将构建参数、镜像标签和本地 `.env` 中的 `CHROME_VERSION` 同步调整为可获取的确切版本。已部署实例按[发布步骤](../../docs/operations.md#浏览器运行组件发布)更新。
 
 ```sh
 docker build -f docker/browser/Dockerfile \
@@ -55,4 +55,4 @@ storageState 导出明确覆盖 cookies/localStorage/IndexedDB，不包含 sessi
 
 Runner `/images/validate` 创建无真实账号的临时 profile，检查 Chrome、sandbox、实际 libsecret 密钥、HttpOnly Cookie、localStorage、IndexedDB 和 storageState 往返，正常停止并删除容器后以原状态重建再读回数据，结束后清理临时实例。仅此验证通过的镜像才可用于项目自动更新。真实 Google 登录与 2FA 仍需用户人工验收，不能由此本地验证替代。
 
-官方依据：[持久化上下文](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)、[storageState/setStorageState](https://playwright.dev/docs/api/class-browsercontext)、[Linux 密码存储与回退](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/linux/password_storage.md)、[VNCAuth 八字符限制](https://tigervnc.org/doc/vncpasswd.html)、[Playwright Docker sandbox](https://playwright.dev/docs/docker)。
+有关旧文件格式可参阅 [Playwright storageState](https://playwright.dev/docs/api/class-browsercontext)。当前运行组件使用[签名扩展与私有 CDP 管道](../../docs/architecture.md)，生产镜像不依赖 Playwright。另见 [Linux 密码存储与回退](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/linux/password_storage.md)和 [VNCAuth 八字符限制](https://tigervnc.org/doc/vncpasswd.html)。
