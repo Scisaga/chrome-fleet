@@ -30,14 +30,14 @@ Playwright storageState 只导出当前上下文已知的 origin。重启后应�
 新建实例默认使用 VNC 模式：Chrome 以普通独立进程启动，使用原有专用用户目录、keyring、sandbox 和代理，通过受保护的 noVNC 桌面操作；不建立 Playwright/CDP 连接，也不自动填写或读取 Google 页面。
 
 1. 在实例“账号状态”或“账号管理”明确选择目录账号并保存绑定。每个实例只绑定一个 Google 账号；这一步只保存映射，不启动或操作 Chrome，不表示已登录。
-2. 已绑定的浏览器卡片才显示“Google 登录”，入口固定为该邮箱，不能在登录时临时切换账号。需要换账号时，先在账号状态中明确换绑；换绑后清除之前的人工确认。普通 Chrome 跳过首次设置页，在 VNC 桌面自行完成网站邮箱、密码及验证；无需为此启用 Chrome 同步。
+2. 点击卡片进入实例详情。已绑定账号的实例才显示“Google 登录”，入口固定为该邮箱，不能在登录时临时切换账号。需要换账号时，先在账号状态中明确换绑；换绑后清除之前的人工确认。普通 Chrome 跳过首次设置页，在 VNC 桌面自行完成网站邮箱、密码及验证；无需为此启用 Chrome 同步。
 3. 完成登录并核对邮箱后，在“账号管理”的关联行或实例“账号状态”点击“确认已登录”。只记录人工确认、操作者及 `lastConfirmedAt`，保留当前浏览器模式和人工桌面；旧自动检测结果保留为历史信息，不再作为当前状态。人工确认不保证网站会话始终在线。
 
 已确认时显示状态及人工确认时间，按钮改为普通样式的“更新登录确认”；重新核对后点击，可刷新确认记录和时间。Google 实例账号页、账号目录和关联平台使用相同的状态规则。
 
 需要网页任务时，可在实例设置中单独切换为自动化模式。切换正常关闭 Chrome、保存加密恢复点，再使用原镜像、用户目录和 keyring 启动；人工确认时间保留。Google 可能拒绝自动化浏览器中的重新登录：出现“此浏览器或应用可能不安全”、`/signin/rejected` 或“验证是你本人”时，应切回普通 Chrome（VNC）完成验证。保留 Cookie 不等于网站仍接受会话，也不能用 Chrome 右上角的账号头像代替当前网页登录证明。
 
-未绑定或未人工确认的状态分别展示，不再用“登录待验证/最近检测”暗示VNC后台在检测。单独操作桌面仍使用实例卡片的“打开桌面”。Google登录弹窗只保留“取消”和“打开VNC登录”，且显示固定绑定邮箱。
+点击实例预览图直接进入页内 VNC 桌面，已有的有效会话会继续使用。已停止的实例显示“启动并进入 VNC”，点击后会先启动实例。点击实例名称或资源区进入概览。卡片底部左侧显示关联平台图标，橙点表示待确认，点击图标可直达“账号状态”页查看登录确认记录。右侧显示代理协议、主机和端口，未启用代理时显示“直连”。Google登录弹窗只保留“取消”和“打开VNC登录”，且显示固定绑定邮箱。
 
 Chrome 的 `Default`、`Network`、Cookies等目录/文件只表明本地配置或站点数据存在，不能可靠判断当前Google登录身份或服务端会话是否有效。平台在VNC模式不扫描这些文件来宣称登录成功。Google网站登录与Chrome自身的账户同步不同，右上角“Sign in to Chrome”提示不会否定已经完成的网站登录。[Chromium用户目录说明](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/user_data_dir.md)、[Google对Chrome登录的说明](https://support.google.com/chrome/answer/185277?hl=en)。
 
@@ -65,6 +65,7 @@ VNC 和自动化模式均已移除 Google 分步填写、身份轮询及账户�
 | --- | --- | --- | --- |
 | Bilibili | `https://www.bilibili.com/` | `https://passport.bilibili.com/login` | `https://account.bilibili.com/account/home` |
 | GitHub | `https://github.com/` | `https://github.com/login` | `https://github.com/settings/profile` |
+| X | `https://x.com/` | `https://x.com/login` | `https://x.com/settings/account` |
 
 进入浏览器实例详情的「账号状态」，登记通过此 Google 首次创建的平台账户。在此实例桌面中自行访问登录入口并完成登录，再点击平台行的「确认已登录」，填写唯一账号 ID（或邮箱）和昵称，勾选已核对账号后保存。已有 ID 不能直接改成其他账号；更换时先解除原关联。人工确认只更新记录、操作者及时间，保留浏览器模式和当前桌面。VNC 与自动化模式都支持这些操作。
 

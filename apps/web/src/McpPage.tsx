@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { api, message } from "./api";
 import { Button, Icon, Notice, type IconName } from "./components";
 import { mcpGroups, type McpToolMode } from "./mcp-catalog";
 
@@ -11,9 +12,79 @@ const modeLabels: Record<McpToolMode, string> = {
 };
 const toolCount = mcpGroups.reduce((count, group) => count + group.tools.length, 0);
 
-export default function McpPage({ origin, notify }: {
+type Notify = (text: string, error?: boolean) => void;
+
+async function copyField(input: HTMLInputElement | null, label: string, notify: Notify) {
+  if (!input?.value) return;
+  const value = input.value;
+  let copied = false;
+  if (typeof navigator.clipboard?.writeText === "function") {
+    try { await navigator.clipboard.writeText(value); copied = true; } catch { /* HTTP fallback below. */ }
+  }
+  if (!input.isConnected || input.value !== value) return;
+  if (!copied) {
+    input.focus();
+    input.select();
+    try { copied = document.execCommand("copy"); } catch { /* Keep the text selected for manual copying. */ }
+  }
+  notify(copied ? `${label}已复制。` : `${label}已选中，请手动复制。`, !copied);
+}
+
+function TokenField({ notify }: { notify: Notify }) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const hide = useCallback(() => {
+    generation.current++;
+    setToken("");
+    setBusy(false);
+  }, []);
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden) hide(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      generation.current++;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, [hide]);
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setTimeout(hide, 60_000);
+    return () => window.clearTimeout(timer);
+  }, [token, hide]);
+
+  async function reveal() {
+    const request = ++generation.current;
+    setBusy(true);
+    try {
+      const result = await api<{ token: string }>("/session/token/reveal", "POST", {});
+      if (generation.current === request && !document.hidden) setToken(result.token);
+    } catch (error) {
+      if (generation.current === request) notify(message(error), true);
+    } finally {
+      if (generation.current === request) setBusy(false);
+    }
+  }
+
+  return <div className="mcp-endpoint-controls">
+    <label htmlFor={id}>平台访问令牌</label>
+    <input id={id} ref={input} type={token ? "text" : "password"} readOnly autoComplete="off"
+      spellCheck={false} value={token} placeholder="••••••••••••••••" onFocus={event => event.currentTarget.select()} />
+    <Button type="button" icon={token ? "eye-off" : "eye"} busy={busy}
+      onClick={() => token ? hide() : void reveal()}>{token ? "隐藏令牌" : "显示令牌"}</Button>
+    <Button type="button" icon="copy" disabled={!token}
+      onClick={() => void copyField(input.current, "平台访问令牌", notify)}>复制令牌</Button>
+  </div>;
+}
+
+export default function McpPage({ origin, canRevealToken, notify }: {
   origin: string;
-  notify: (text: string, error?: boolean) => void;
+  canRevealToken: boolean;
+  notify: Notify;
 }) {
   const [search, setSearch] = useState("");
   const endpointId = useId();
@@ -27,19 +98,6 @@ export default function McpPage({ origin, notify }: {
   const columns = [0, 1].map((column) => groups.filter((_, index) => index % 2 === column))
     .filter((column) => column.length > 0);
 
-  async function copyEndpoint() {
-    let copied = false;
-    if (typeof navigator.clipboard?.writeText === "function") {
-      try { await navigator.clipboard.writeText(endpoint); copied = true; } catch { /* Use the LAN HTTP fallback below. */ }
-    }
-    if (!copied && endpointInput.current) {
-      endpointInput.current.focus();
-      endpointInput.current.select();
-      try { copied = typeof document.execCommand === "function" && document.execCommand("copy"); } catch { /* Leave the address selected. */ }
-    }
-    notify(copied ? "MCP 服务地址已复制。" : "地址已选中，请手动复制。", !copied);
-  }
-
   return <div className="mcp-page">
     <div className="page-heading">
       <div>
@@ -52,19 +110,23 @@ export default function McpPage({ origin, notify }: {
 
     <section className="panel mcp-connection" aria-labelledby="mcp-connection-title">
       <div className="panel-heading">
-        <div><h2 id="mcp-connection-title">连接 MCP 服务</h2><p>使用平台内置的 HTTP 入口，在 MCP 客户端填写以下连接信息。</p></div>
+        <h2 id="mcp-connection-title">连接 MCP 服务</h2>
         <span className="tag verified">Streamable HTTP</span>
       </div>
-      <label className="mcp-endpoint-label" htmlFor={endpointId}>MCP 服务地址</label>
+      <p className="mcp-connection-description">本机和局域网访问 MCP 都需要令牌。请在客户端填写服务地址和令牌。</p>
       <div className="mcp-endpoint-controls">
+        <label htmlFor={endpointId}>MCP 服务地址</label>
         <input id={endpointId} ref={endpointInput} aria-label="MCP 服务地址" type="url" readOnly spellCheck={false} value={endpoint} onFocus={(event) => event.currentTarget.select()} />
-        <Button type="button" icon="copy" onClick={() => void copyEndpoint()}>复制地址</Button>
+        <Button type="button" icon="copy" onClick={() => void copyField(endpointInput.current, "MCP 服务地址", notify)}>复制地址</Button>
       </div>
+      {canRevealToken && <TokenField notify={notify} />}
       <div className="mcp-auth-info">
         <span>认证方式 <strong>Bearer Token</strong></span>
         <code>Authorization: Bearer &lt;平台访问令牌&gt;</code>
       </div>
-      <p className="mcp-connection-hint">使用项目 <code>secrets/admin-token</code> 中的令牌，在客户端填写。可访问的功能和实例由令牌权限决定。</p>
+      <p className="mcp-connection-hint">{canRevealToken
+        ? "此令牌拥有管理员权限。显示 60 秒或切换标签页后自动隐藏。建议为 MCP 客户端单独签发受限令牌。"
+        : "请使用签发时保存的独立令牌。可访问的功能和实例由令牌权限决定。"}</p>
     </section>
 
     <Notice>新建实例默认为 VNC。网页自动化和会话导入导出，需要先在实例设置中切换为自动化模式。Google 账号绑定与人工登录确认仍在管理界面完成。</Notice>

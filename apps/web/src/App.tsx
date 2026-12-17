@@ -25,7 +25,6 @@ import AccountManager from "./AccountManager";
 import McpPage from "./McpPage";
 import PlatformsPage from "./PlatformsPage";
 import PlatformLinksPanel from "./PlatformLinksPanel";
-import { ProfilePlatformTags } from "./PlatformAccounts";
 import VncPasswordSettings from "./VncPasswordSettings";
 import BrowserModeSettings from "./BrowserModeSettings";
 import VncGoogleBindingPanel from "./VncGoogleBindingPanel";
@@ -39,12 +38,12 @@ import JobTimeline from "./JobTimeline";
 import { jobKind, jobColor, recentJobRange, jobHistoryQuery } from "./job-history";
 import { useJobHistory } from "./use-job-history";
 import ProxyFields from "./ProxyFields";
-import { ProfileAccountEntry, ProfileConfirmationSummary } from "./ProfileAccountStatus";
+import { ProfileCardFooter, ProfileConfirmationSummary } from "./ProfileAccountStatus";
 import { formatProxyAddress, proxyConfigFromForm } from "./proxy-address";
 import { resourceMetrics } from "./resource-metrics";
 import { bindingProgress, googleBindingLabel } from "./google-binding";
 import { browserMode, browserModeLabel, vncModeDescription, type BrowserMode } from "./browser-mode";
-import { routePath, useAppRoute, type View, type DetailTab } from "./router";
+import { routePath, useAppRoute, type AppRoute, type View, type DetailTab } from "./router";
 import {
   GoogleAccountPicker,
   GoogleLoginDialog,
@@ -64,10 +63,20 @@ import {
 } from "./components";
 
 type Notify = (text: string, error?: boolean) => void;
+type SessionInfo = { authenticated: boolean; csrfToken?: string; canRevealToken?: boolean };
 const policyNames = {
   on_demand: "按需启动",
   manual: "手动启动",
   always: "持续运行",
+};
+const viewLabels: Record<View, string> = {
+  profiles: "浏览器实例",
+  accounts: "账号管理",
+  platforms: "平台管理",
+  jobs: "任务中心",
+  updates: "更新管理",
+  mcp: "MCP",
+  guide: "使用指南",
 };
 const tabs: [DetailTab, string][] = [
   ["overview", "概览"],
@@ -111,6 +120,7 @@ export default function App() {
   const [session, setSession] = useState<
     "loading" | "authenticated" | "anonymous"
   >("loading");
+  const [canRevealToken, setCanRevealToken] = useState(false);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -232,17 +242,18 @@ export default function App() {
       return () => clearTimeout(timer);
     }
   }, [toast]);
+  const applySession = useCallback((data: SessionInfo) => {
+    setCsrfToken(data.csrfToken ?? "");
+    setCanRevealToken(data.canRevealToken === true);
+    setSession(data.authenticated ? "authenticated" : "anonymous");
+  }, []);
   useEffect(() => {
-    api<{ authenticated: boolean; csrfToken: string }>("/session")
-      .then((data) => {
-        setCsrfToken(data.csrfToken);
-        setSession(data.authenticated ? "authenticated" : "anonymous");
-      })
+    api<SessionInfo>("/session")
+      .then(applySession)
       .catch(() => setSession("anonymous"));
     const expired = () => {
       desktopFramePreviews.clear();
-      setCsrfToken("");
-      setSession("anonymous");
+      applySession({ authenticated: false });
       setProfiles([]);
       setCreateAccount(undefined);
       setGoogleLoginTarget(undefined);
@@ -255,7 +266,7 @@ export default function App() {
     };
     window.addEventListener("fleet-session-expired", expired);
     return () => window.removeEventListener("fleet-session-expired", expired);
-  }, []);
+  }, [applySession]);
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -286,8 +297,7 @@ export default function App() {
       setDesktopSessions([]);
       await api("/session", "DELETE");
       desktopFramePreviews.clear();
-      setCsrfToken("");
-      setSession("anonymous");
+      applySession({ authenticated: false });
       setProfiles([]);
       setCreateAccount(undefined);
       setGoogleLoginTarget(undefined);
@@ -370,16 +380,6 @@ export default function App() {
   function showDesktop(id: string) {
     setEmbeddedSession(id); setDesktopExpanded(true); setGoogleLoginTarget(undefined);
     window.scrollTo(0, 0);
-  }
-  function minimizeDesktop() {
-    const current = desktopSessions.find(session => session.id === embeddedSession);
-    setDesktopExpanded(false);
-    setSidebarCollapsed(false);
-    navigateRoute({ kind: "page", view: "profiles" });
-    if (current) {
-      setFocusCard({ id: current.profileId, at: Date.now() });
-      window.dispatchEvent(new CustomEvent("fleet-preview-refresh", { detail: current.profileId }));
-    }
   }
   function openExternal(session: ManualSession) {
     const existing = desktopPopups.current.get(session.id);
@@ -510,10 +510,35 @@ export default function App() {
       </div>
     );
   if (session === "anonymous")
-    return <Login onLogin={() => setSession("authenticated")} />;
-  const navigate = (target: View) => {
-    navigateRoute({ kind: "page", view: target });
-  };
+    return <Login onLogin={applySession} />;
+  function navigateWorkspace(destination: AppRoute) {
+    // Expanding an embedded desktop leaves the underlying URL unchanged.
+    setMobileNav(false);
+    if (desktopExpanded) {
+      setDesktopExpanded(false);
+      setSidebarCollapsed(false);
+      if (destination.kind === "page" && destination.view === "profiles" && embedded) {
+        setFocusCard({ id: embedded.profileId, at: Date.now() });
+        window.dispatchEvent(new CustomEvent("fleet-preview-refresh", { detail: embedded.profileId }));
+      }
+    }
+    navigateRoute(destination);
+  }
+  const navigate = (target: View) => navigateWorkspace({ kind: "page", view: target });
+  const breadcrumb = (label: string, destination: AppRoute, current = false) => (
+    <a
+      href={routePath(destination)}
+      aria-current={current ? "page" : undefined}
+      title={label}
+      onClick={(event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigateWorkspace(destination);
+      }}
+    >
+      {label}
+    </a>
+  );
   return (
     <div className={`app-shell ${desktopExpanded ? "has-expanded-desktop" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       {mobileNav && (
@@ -529,15 +554,15 @@ export default function App() {
         <nav aria-label="主导航">
           {(
             [
-              ["profiles", "grid", "浏览器实例"],
-              ["accounts", "users", "账号管理"],
-              ["platforms", "layers", "平台管理"],
-              ["jobs", "terminal", "任务中心"],
-              ["updates", "refresh", "更新管理"],
-              ["mcp", "mcp", "MCP"],
-              ["guide", "file", "使用指南"],
-            ] as [View, IconName, string][]
-          ).map(([key, icon, label]) => (
+              ["profiles", "grid"],
+              ["accounts", "users"],
+              ["platforms", "layers"],
+              ["jobs", "terminal"],
+              ["updates", "refresh"],
+              ["mcp", "mcp"],
+              ["guide", "file"],
+            ] as [View, IconName][]
+          ).map(([key, icon]) => (
             <button
               key={key}
               className={`nav-item ${view === key ? "active" : ""}`}
@@ -545,7 +570,7 @@ export default function App() {
               onClick={() => navigate(key)}
             >
               <Icon name={icon} />
-              {label}
+              {viewLabels[key]}
               {key === "profiles" && (
                 <span className="nav-count">
                   {profiles.filter((p) => !p.archived).length}
@@ -579,7 +604,7 @@ export default function App() {
       </aside>
       <div className="main-shell">
         <header className="topbar">
-          <div className="breadcrumbs">
+          <nav className="breadcrumbs" aria-label="面包屑导航">
             <button
               className="icon-button mobile-menu"
               aria-label="打开导航"
@@ -587,34 +612,24 @@ export default function App() {
             >
               <Icon name="menu" />
             </button>
-            <span>工作空间</span>
+            {breadcrumb("工作空间", { kind: "page", view: "profiles" })}
             <Icon name="chevron" size={13} />
-            <strong>
-              {route.kind === "not-found"
-                ? "页面不存在"
-                : create
-                ? "创建 Chrome 容器"
-                : view === "profiles"
-                  ? "浏览器实例"
-                  : view === "accounts"
-                    ? "账号管理"
-                    : view === "platforms"
-                      ? "平台管理"
-                    : view === "jobs"
-                      ? "任务中心"
-                      : view === "updates"
-                        ? "更新管理"
-                        : view === "mcp"
-                          ? "MCP"
-                        : "使用指南"}
-            </strong>
-            {!create && profile && (
+            {route.kind === "not-found"
+              ? <span aria-current="page">页面不存在</span>
+              : breadcrumb(viewLabels[view], { kind: "page", view }, route.kind === "page")}
+            {route.kind === "create" && (
               <>
                 <Icon name="chevron" size={13} />
-                <span>{profile.name}</span>
+                {breadcrumb("创建 Chrome 容器", route, true)}
               </>
             )}
-          </div>
+            {profile && (
+              <>
+                <Icon name="chevron" size={13} />
+                {breadcrumb(profile.name, { kind: "profile", profileId: profile.id, tab: "overview" }, true)}
+              </>
+            )}
+          </nav>
           <div className="topbar-status">
             <span className={`connection-dot ${error ? "offline" : ""}`} />
             {error ? "连接异常" : "控制服务已连接"}
@@ -623,7 +638,7 @@ export default function App() {
           </div>
         </header>
         <DesktopWorkspace sessions={desktopSessions} profiles={profiles} activeId={embeddedSession} expanded={desktopExpanded}
-          onSelect={showDesktop} onMinimize={minimizeDesktop} onEnd={id => void closeDesktop(id)} onExternal={openExternal}
+          onSelect={showDesktop} onMinimize={() => navigate("profiles")} onEnd={id => void closeDesktop(id)} onExternal={openExternal}
           onCollapseSidebar={() => setSidebarCollapsed(value => !value)}
           loginProgress={embedded?.googleLogin && <GoogleLoginProgress
             value={profiles.find(profile => profile.id === embedded.profileId)?.googleBinding ? bindingProgress(profiles.find(profile => profile.id === embedded.profileId)!.googleBinding!) : embedded.googleLogin}
@@ -739,13 +754,12 @@ export default function App() {
               <ProfileList
                 profiles={profiles}
                 desktopSessions={desktopSessions}
+                openDesktop={openDesktop}
+                busy={actionId}
                 focusCard={focusCard}
                 loading={loading}
                 onOpenAccounts={() => navigate("accounts")}
                 onSelect={(id, tab = "overview") => navigateRoute({ kind: "profile", profileId: id, tab })}
-                action={action}
-                openDesktop={openDesktop}
-                busy={actionId}
               />
             ))}
           {route.kind === "page" && view === "accounts" && (
@@ -764,7 +778,7 @@ export default function App() {
             <JobsPanel notify={notify} profiles={profiles} jobId={route.jobId} onSelectJob={(jobId) => navigateRoute({ kind: "page", view: "jobs", jobId })} />
           )}
           {route.kind === "page" && view === "updates" && <UpdatesPanel notify={notify} />}
-          {route.kind === "page" && view === "mcp" && <McpPage origin={window.location.origin} notify={notify} />}
+          {route.kind === "page" && view === "mcp" && <McpPage origin={window.location.origin} canRevealToken={canRevealToken && !desktopExpanded} notify={notify} />}
           {route.kind === "page" && view === "guide" && <Guide />}
           {route.kind === "page" && view === "platforms" && <PlatformsPage />}
         </main>
@@ -801,7 +815,7 @@ export default function App() {
   );
 }
 
-function Login({ onLogin }: { onLogin: () => void }) {
+function Login({ onLogin }: { onLogin: (session: SessionInfo) => void }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -810,12 +824,11 @@ function Login({ onLogin }: { onLogin: () => void }) {
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ csrfToken: string }>("/session", "POST", {
+      const result = await api<SessionInfo>("/session", "POST", {
         token,
       });
-      setCsrfToken(result.csrfToken);
       setToken("");
-      onLogin();
+      onLogin(result);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -894,23 +907,21 @@ function Login({ onLogin }: { onLogin: () => void }) {
 function ProfileList({
   profiles,
   desktopSessions,
+  openDesktop,
+  busy,
   focusCard,
   loading,
   onOpenAccounts,
   onSelect,
-  action,
-  openDesktop,
-  busy,
 }: {
   profiles: Profile[];
   desktopSessions: ManualSession[];
+  openDesktop: (profile: Profile) => Promise<void>;
+  busy: string;
   focusCard?: { id: string; at: number };
   loading: boolean;
   onOpenAccounts: () => void;
   onSelect: (id: string, tab?: DetailTab) => void;
-  action: (p: Profile, a: string) => Promise<void>;
-  openDesktop: (p: Profile) => Promise<void>;
-  busy: string;
 }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -1042,10 +1053,9 @@ function ProfileList({
                 key={p.id}
                 profile={p}
                 desktopSession={desktopSessions.find(session => session.profileId === p.id)}
-                onSelect={onSelect}
-                action={action}
                 openDesktop={openDesktop}
                 busy={busy}
+                onSelect={onSelect}
               />
             ))}
           </div>
@@ -1083,7 +1093,7 @@ function ProfileList({
       <div className="bottom-note">
         <Icon name="shield" size={18} />
         <span>
-          关闭容器会保留用户目录与账号会话。账号标记会区分人工确认与自动化检测；网站实际登录状态请在桌面核对。
+          点击预览图进入 VNC 桌面，点击实例名称查看详情。关闭实例会保留用户目录与账号会话。
         </span>
       </div>
     </>
@@ -1118,17 +1128,15 @@ function Stat({
 function ProfileCard({
   profile: p,
   desktopSession,
-  onSelect,
-  action,
   openDesktop,
   busy,
+  onSelect,
 }: {
   profile: Profile;
   desktopSession?: ManualSession;
-  onSelect: (id: string, tab?: DetailTab) => void;
-  action: (p: Profile, a: string) => Promise<void>;
-  openDesktop: (p: Profile) => Promise<void>;
+  openDesktop: (profile: Profile) => Promise<void>;
   busy: string;
+  onSelect: (id: string, tab?: DetailTab) => void;
 }) {
   const locked = busyStates.includes(p.state) || busy.startsWith(`${p.id}:`);
   const primaryAccount =
@@ -1143,6 +1151,12 @@ function ProfileCard({
     <article
       id={`profile-card-${p.id}`}
       className={`profile-card ${p.state === "running" ? "is-running" : ""}`}
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("button, a")) return;
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+        onSelect(p.id);
+      }}
     >
       <div className="profile-card-head">
         <span
@@ -1151,7 +1165,7 @@ function ProfileCard({
           <ChromeMark />
         </span>
         <div className="profile-name">
-          <button onClick={() => onSelect(p.id)}>{p.name}</button>
+          <button type="button" onClick={() => onSelect(p.id)}>{p.name}</button>
           <small>{p.googleBinding?.email || primaryAccount?.alias || "尚未关联账号"}</small>
         </div>
         <Badge value={p.archived ? "archived" : p.state} />
@@ -1169,7 +1183,13 @@ function ProfileCard({
         )}
         {p.autoWakePaused && <span className="tag paused">自动唤起已暂停</span>}
       </div>
-      <DesktopPreview profile={p} session={desktopSession} disabled={locked || Boolean(p.headless) || Boolean(p.archived)} onOpen={() => void openDesktop(p)} />
+      <DesktopPreview
+        profile={p}
+        session={desktopSession}
+        disabled={locked || Boolean(p.headless) || Boolean(p.archived)}
+        opening={busy === `${p.id}:desktop`}
+        onOpen={() => void openDesktop(p)}
+      />
       <ResourceMetrics profile={p} />
       {p.currentJob && (
         <div className="card-job">
@@ -1195,60 +1215,7 @@ function ProfileCard({
             : p.lastError.message || "运行异常，请查看详情"}
         </div>
       )}
-      {!p.archived && <ProfileAccountEntry profile={p} onOpen={() => onSelect(p.id, "accounts")} />}
-      <ProfilePlatformTags profile={p} />
-      <div className="card-actions">
-        {!p.archived && (
-          <>
-            <Button
-              variant={p.state === "running" ? "default" : "primary"}
-              icon={p.state === "running" ? "stop" : "play"}
-              disabled={locked}
-              onClick={() =>
-                void action(p, p.state === "running" ? "stop" : "start")
-              }
-            >
-              {p.state === "running" ? "关闭" : "启动"}
-            </Button>
-            <Button
-              icon="desktop"
-              disabled={locked || p.headless}
-              title={p.headless ? "无头模式不能使用远程桌面" : undefined}
-              onClick={() => void openDesktop(p)}
-            >
-              {p.state === "stopped" &&
-              (p.startupPolicy === "manual" || p.autoWakePaused)
-                ? "启动并打开"
-                : "打开桌面"}
-            </Button>
-            <button
-              className="icon-button"
-              aria-label={`重启 ${p.name}`}
-              title="重启"
-              disabled={locked || p.state !== "running"}
-              onClick={() => void action(p, "restart")}
-            >
-              <Icon name="refresh" />
-            </button>
-          </>
-        )}
-        <button
-          className="icon-button card-settings"
-          aria-label={`设置 ${p.name}`}
-          title="设置"
-          onClick={() => onSelect(p.id, "settings")}
-        >
-          <Icon name="settings" />
-        </button>
-        <button
-          className="icon-button"
-          aria-label={`查看 ${p.name} 的任务`}
-          title="查看任务"
-          onClick={() => onSelect(p.id, "tasks")}
-        >
-          <Icon name="chevron" />
-        </button>
-      </div>
+      <ProfileCardFooter profile={p} onOpen={() => onSelect(p.id, "accounts")} />
     </article>
   );
 }
@@ -3392,7 +3359,7 @@ function Guide() {
           [
             "02",
             "在桌面中完成登录",
-            "已绑定的 Chrome 卡片才会显示 Google 登录，并固定操作绑定邮箱。自行在 VNC 的普通 Chrome 中登录；已经登录的实例无需重新打开桌面。",
+            "点击实例预览图直接进入 VNC 桌面。手动登录请使用普通 Chrome，已绑定账号的实例也可在详情页选择「Google 登录」。",
             "desktop",
           ],
           [

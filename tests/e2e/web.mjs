@@ -543,7 +543,9 @@ async function runUiChecks() {
     await assertRoute(page, "/profiles");
     await page.getByRole("button", { name, exact: true }).waitFor();
     await screenshot("desktop.png");
-    await page.getByRole("button", { name: `设置 ${name}`, exact: true }).click();
+    await page.locator(`#profile-card-${profile.id} .tag-row`).click();
+    await assertRoute(page, `/profiles/${profile.id}/overview`);
+    await page.getByRole("tab", { name: "实例设置" }).click();
     await assertRoute(page, `/profiles/${profile.id}/settings`);
     await page.getByRole("button", { name: "返回全部实例", exact: true }).click();
     await page.getByRole("button", { name, exact: true }).click();
@@ -852,10 +854,9 @@ async function runUiChecks() {
       .click();
     await card.waitFor();
     const pageCount = context.pages().length;
-    await card
-      .locator(".card-actions")
-      .getByRole("button", { name: "打开桌面", exact: true })
-      .click();
+    await card.locator(".desktop-preview").click();
+    await page.locator('.desktop-workspace iframe:not([hidden])').waitFor();
+    await assertRoute(page, "/profiles");
     assert.equal(
       context.pages().length,
       pageCount,
@@ -870,8 +871,9 @@ async function runUiChecks() {
       1,
       "普通桌面入口不能触发 Google 导航",
     );
+    await page.getByRole("button", { name: "缩回卡片", exact: true }).click();
     const beforeConfirmationEntry = mutations.length;
-    await card.locator(".card-account-entry").getByText("待人工确认登录", { exact: true }).waitFor();
+    await card.locator('.card-account-entry[data-confirmation="unconfirmed"]').waitFor();
     await card.locator(".card-account-entry").click();
     await assertRoute(page, `/profiles/${profile.id}/accounts`);
     assert.equal(mutations.length, beforeConfirmationEntry, "查看确认状态不应打开桌面或提交登录请求");
@@ -1069,7 +1071,7 @@ async function runUiChecks() {
     assert.equal(await page.getByRole("button", { name: "检测登录状态", exact: true }).count(), 0, "VNC应使用目录绑定而非旧检测表单");
     await page.getByRole("button", { name: "返回全部实例", exact: true }).click();
     const vncCard = page.locator(".profile-card").filter({ has: page.getByRole("button", { name: vncName, exact: true }) });
-    await vncCard.locator(".card-account-entry").getByText("待人工确认登录", { exact: true }).waitFor();
+    await vncCard.locator('.card-account-entry[data-confirmation="unconfirmed"]').waitFor();
     assert.equal(await vncCard.getByRole("button", { name: /Google 登录/ }).count(), 0);
     assert.equal(await vncCard.getByRole("button", { name: /绑定账号/ }).count(), 0, "通过账号创建的 Chrome 已有关联账号");
     await vncCard.locator(".card-account-entry").click();
@@ -1142,7 +1144,7 @@ async function runUiChecks() {
     await screenshot("vnc-automation-takeover.png");
 
     await page.goto(`${baseUrl}/profiles`);
-    await vncCard.locator(".card-account-entry").getByText("已人工确认登录", { exact: true }).waitFor();
+    await vncCard.locator('.card-account-entry[data-confirmation="confirmed"]').waitFor();
     const beforeConfirmedEntry = mutations.length;
     await vncCard.locator(".card-account-entry").click();
     await assertRoute(page, `/profiles/${vncProfile.id}/accounts`);

@@ -28,10 +28,13 @@ export function parseProxyAddress(value: string): ProxyEndpoint {
   } catch { throw invalidAddress(); }
 }
 
+export function formatProxyHost(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
 export function formatProxyAddress(proxy?: Pick<ProxyConfig, "scheme" | "host" | "port">): string {
   if (!proxy?.host || !proxy.port) return "";
-  const host = proxy.host.includes(":") && !proxy.host.startsWith("[") ? `[${proxy.host}]` : proxy.host;
-  return `${proxy.scheme}://${host}:${proxy.port}`;
+  return `${proxy.scheme}://${formatProxyHost(proxy.host)}:${proxy.port}`;
 }
 
 export function proxyConfigFromForm(data: FormData, previous?: ProxyConfig): ProxyConfig {

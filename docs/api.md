@@ -29,6 +29,8 @@ Web 任务中心与实例任务页默认展示包含今天的过去 7 个自然�
 | `update` | 版本检查、更新策略及升级回滚 |
 | `admin` | 平台管理；仅授予受信任管理员 |
 
+`GET /session` 和 `POST /session` 在登录成功后返回 `canRevealToken`，不返回令牌原文。仅使用初始管理员令牌登录的有效 Web 会话可以调用 `POST /session/token/reveal`，请求体为 `{}`，需要匹配的 `Origin` 和 `X-CSRF-Token`。服务核对运行时令牌文件与当前凭证的哈希后返回 `data.token`。独立凭证（含管理员）和直接使用 Bearer 的请求均无权查看。响应禁止缓存，审计事件 `platform_token_reveal` 仅记录操作者、时间和结果。
+
 普通读取不包含代理密码、VNC 密码、keyring 解锁秘密或 Cookie 正文。受保护创建/轮换流程保留 `oncePassword` 返回兼容；密码同时在 vault 中加密保存，之后可从实例设置页点击「查看 VNC 密码」，或显式调用下述查看接口重新授权读取，不限于创建时显示。不得写入日志。传统 VNCAuth 仅使用前 8 字符，本项目要求恰好 8 个可见 ASCII 字符，避免静默截断。
 
 实例列表及详情的 `metrics` 为后台约每3秒取得的资源快照，GET 不启动实例。`available` 表示采样是否可用，`sampledAt` 为 UTC 采样时间；`cpuPercent` 以单核100%计，首帧为 `null`，`cpuUsageNs` 为累计CPU时间；`memoryBytes` 为扣除可回收文件缓存的已用内存，`memoryLimitBytes` 为容器上限，均以字节计。停止或失败只返回不可用标记和固定 `errorCode`，旧数值不作为当前用量；客户端须检查采样时间，超过12秒视为过期。
@@ -249,7 +251,7 @@ VNC 模式停用页面任务、代理页面出口测试及 Cookies/storage-state
 - `POST /api/v1/google-accounts`：管理员提交 `{email,password,recoveryEmail?}` 新增目录账号，返回201与不含密码的账号元数据。邮箱规范化为小写并去除首尾空白；密码1至4096字符且原样保存；辅助邮箱可省略或为空。同邮箱返回 `409 DUPLICATE_ACCOUNT`，不覆盖原密码。支持 `Idempotency-Key`。
 - `PATCH /api/v1/google-accounts/{accountId}`：管理员提交 `{password?,recoveryEmail?}`，至少提供一项；不传密码保留原值，显式空密码无效，辅助邮箱传空字符串可清除。邮箱作为目录标识不可修改，其他邮箱应新增账号。写入使用现有加密 vault，不更改实例、绑定、确认或网站密码，也不回写导入源文件。
 - `POST /api/v1/google-accounts/{accountId}/password/reveal`：管理员提交 `{}`，返回 `data:{password}`；Web会话需CSRF。每次读取当前vault并记录不含密码的 `google_account_password_reveal` 审计，响应 `Cache-Control: no-store`，不使用幂等响应缓存。账号不存在返回404，密文不可读、密码无效或vault邮箱与目录不一致返回 `409 GOOGLE_PASSWORD_UNAVAILABLE`，可通过显式设置新密码修复。普通列表、保存响应和MCP不返回密码或秘密引用。
-- `GET /api/v1/profiles/{id}`：两种模式的实例在唯一Google记录可匹配目录时返回 `googleBinding:{accountId,email,confirmationState:"unconfirmed"|"confirmed",lastConfirmedAt?}`。旧未知状态的单一映射派生为待人工确认，不因此改变真实登录状态。实例卡片据此显示人工确认状态，点击查看账号页。历史自动检测成功不会自动转为人工确认。
+- `GET /api/v1/profiles/{id}`：两种模式的实例在唯一Google记录可匹配目录时返回 `googleBinding:{accountId,email,confirmationState:"unconfirmed"|"confirmed",lastConfirmedAt?}`。旧未知状态的单一映射派生为待人工确认，不因此改变真实登录状态。实例卡片据此为待确认的 Google 图标添加橙点，点击图标可查看账号状态。历史自动检测成功不会自动转为人工确认。
 - `PUT /api/v1/profiles/{id}/google-binding`：严格接收 `{accountId}`，要求管理员及 `manage/automate`、实例权限，两种模式均可使用。只保存单一目录账号映射，不启动/导航/读取页面或密码；重复绑定同账号保留确认，明确换绑清除确认。
 - 每个 Google 账号最多关联一个未彻底清理的 Chrome 实例，包括归档实例。跨实例重复创建、绑定和指定账号登录返回 `409 GOOGLE_ACCOUNT_ALREADY_BOUND`；创建请求在分配密码、目录和启动任务前拒绝。原实例明确换绑后释放原账号，彻底清理后允许重建；仅归档仍保留关联。账号目录的归档关联带 `archived:true`，界面保留查看入口并隐藏重复创建入口。
 - `POST /api/v1/profiles/{id}/google-login`：仅打开已绑定账号的桌面；省略ID使用当前绑定，传不一致账号返回冲突。显式取得/复用本人桌面租约，返回201及 `id/profileId/desktopPath/expiresAt/googleLogin`；不导航/检测/填写网页。已有人工确认来自持久绑定，不因再次打开而重置。

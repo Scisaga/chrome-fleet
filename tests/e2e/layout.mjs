@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
+import { mcpGroups } from "../../apps/web/src/mcp-catalog.ts";
 
 // Standalone, synthetic-only layout QA. This serves the real built frontend on
 // an OS-assigned loopback port; it never starts a control plane, worker, Runner,
@@ -37,6 +38,10 @@ const profiles = () => Array.from({ length: 6 }, (_, i) => ({
   createdAt: fixedTime, lastActivityAt: fixedTime,
   resources: { cpus: 2, memoryMb: 2048, pidsLimit: 512 },
   proxy: { enabled: true, scheme: "http", host: "proxy.example.test", port: 8080, bypass: "", version: 2, appliedVersion: 2, hasCredentials: false },
+  platformAccounts: (i === 0 ? ["Bilibili", "GitHub"] : i === 1 ? ["Bilibili", "GitHub", "X"] : []).map(platformName => ({
+    id: `${i}-${platformName}`, platformName, platformId: platformName.toLowerCase(), enabled: true, confirmationState: "confirmed",
+    accountUrl: "https://example.test/settings", loginUrl: "https://example.test/login",
+  })),
   remoteDesktop: { passwordConfigured: true, version: 1, appliedVersion: 1 },
   health: { ready: true, sandboxEnabled: true, keyring: { unlocked: true, probeVerified: true } },
   metrics: { available: true, sampledAt: new Date().toISOString(), cpuPercent: i * 24.5, memoryBytes: (i + 1) * 128 * 1024 ** 2, memoryLimitBytes: 2 * 1024 ** 3, pids: 34, diskBytes: 1024 ** 3 },
@@ -59,7 +64,7 @@ const json = (res, status, body) => {
 };
 function fixtureData(url) {
   const path = url.pathname.slice("/api/v1".length);
-  if (path === "/session") return { authenticated: true, csrfToken: "synthetic-layout-only" };
+  if (path === "/session") return { authenticated: true, csrfToken: "synthetic-layout-only", canRevealToken: true };
   if (path === "/host-metrics") return { scope: "host", available: true, sampledAt: new Date().toISOString(), cpuPercent: 23.4, cpuCount: 8, memoryBytes: 10.5 * 1024 ** 3, memoryTotalBytes: 32 * 1024 ** 3, memoryPercent: 32.8125 };
   if (path === "/profiles") return { items: profiles(), total: 6 };
   if (path === "/google-accounts") return { items: accounts, total: accounts.length };
@@ -110,6 +115,10 @@ const server = createServer(async (req, res) => {
       return json(res, 405, { code: "SYNTHETIC_LAYOUT_READ_ONLY" });
     }
     if (url.pathname === "/__layout_qa__") return json(res, 200, { kind: "chrome-fleet-layout-synthetic", workerStarted: false, runnerAvailable: false });
+    if (url.pathname.endsWith("/desktop/preview")) {
+      res.writeHead(204).end();
+      return;
+    }
     if (url.pathname.startsWith("/api/v1/")) {
       requestCounts.set(url.pathname, (requestCounts.get(url.pathname) || 0) + 1);
       const data = fixtureData(url);
@@ -172,7 +181,7 @@ try {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1080 });
     for (const scenario of scenarios) {
       stage = `${width}:${scenario.name}`;
-      await page.goto(origin + scenario.path, { waitUntil: "networkidle" });
+      await page.goto(origin + scenario.path, { waitUntil: scenario.cards ? "domcontentloaded" : "networkidle" });
       await page.locator(scenario.ready).first().waitFor();
       if (scenario.prefilled) {
         await page.waitForFunction((email) => document.querySelector('input[name="accountAlias"]')?.value === email, accounts[5].email);
@@ -189,7 +198,33 @@ try {
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(80);
       const result = await measure(page, { cards: Boolean(scenario.cards), updates: scenario.name === "updates" || scenario.name === "automation-updates", search: scenario.name === "profiles" || scenario.name === "accounts" || scenario.name === "mcp" });
-      if (scenario.cards) await checkProfileConfirmations(page, origin, width === 1440 || width === 390);
+      if (scenario.cards) {
+        await checkProfileConfirmations(page, origin, width === 1440 || width === 390);
+        if (width === 390) {
+          for (const narrow of [320, 480, 570, 571, 739, 768, 943, 960]) {
+            await page.setViewportSize({ width: narrow, height: 844 });
+            const stats = await page.locator(".stat-card").evaluateAll(cards => ({
+              rows: new Set(cards.map(card => card.getBoundingClientRect().top)).size,
+              count: cards.length,
+              clipped: cards.some(card => card.scrollWidth > card.clientWidth + 1),
+              wrapped: cards.some(card => {
+                const caption = card.querySelector("small");
+                return caption.offsetHeight > parseFloat(getComputedStyle(caption).lineHeight) + 1;
+              }),
+            }));
+            assert.equal(stats.count, 4);
+            assert.equal(stats.rows, narrow <= 570 ? 2 : 1, `${narrow}px 下实例统计行数异常`);
+            assert.equal(stats.clipped, false, `${narrow}px 下实例统计内容溢出`);
+            if ([739, 943, 960].includes(narrow)) assert.equal(stats.wrapped, false, `${narrow}px 下统计说明应保持单行`);
+            const clipped = await page.locator(".profile-card-footer").evaluateAll(footers => footers.some(footer => {
+              const proxy = footer.querySelector(".card-proxy");
+              return proxy.scrollWidth > proxy.clientWidth + 1 || proxy.getBoundingClientRect().right > footer.getBoundingClientRect().right;
+            }));
+            assert.equal(clipped, false, `${narrow}px 下平台图标和代理摘要应在同一行内完整布局`);
+          }
+          await page.setViewportSize({ width, height: 844 });
+        }
+      }
       checks.push({ viewport: width, page: scenario.name, ...result, ...(mcp ? { mcp } : {}), ...(loginCredentials ? { loginCredentials } : {}), ...(accountActions ? { accountActions } : {}), ...(hostMetrics ? { hostMetrics } : {}) });
       failures.push(...result.failures.map((code) => ({ viewport: width, page: scenario.name, code })));
       if (screenshots && ["profiles", "create-account", "automation-settings", "vnc-accounts", "accounts", "jobs", "updates", "guide", "mcp"].includes(scenario.name)) {
@@ -234,22 +269,27 @@ async function checkProfileConfirmations(page, origin, navigate) {
     const card = page.locator(".profile-card").filter({ has: page.getByRole("button", { name: profile.name, exact: true }) });
     const entry = card.locator(".card-account-entry");
     const confirmed = profile.googleBinding?.confirmationState === "confirmed";
-    const label = profile.googleBinding ? confirmed ? "已人工确认登录" : "待人工确认登录" : "账号关联待完善";
-    await entry.getByText(label, { exact: true }).waitFor();
+    await entry.waitFor();
+    assert.equal(await entry.getAttribute("data-confirmation"), profile.googleBinding?.confirmationState ?? "unbound");
+    assert.equal(await entry.locator(".platform-icon").count(), Number(Boolean(profile.googleBinding)) + profile.platformAccounts.length);
+    assert.doesNotMatch(await card.innerText(), /已人工确认|待人工确认|Bilibili|GitHub|查看详情/);
+    assert.equal(await card.locator(".card-proxy").getAttribute("title"), "http://proxy.example.test:8080");
+    assert.equal(await card.locator(".card-actions").count(), 0, "实例操作应集中在详情页");
     assert.ok(await entry.isEnabled(), "查看账号确认记录不应受无头模式或运行状态限制");
     assert.equal(await card.getByRole("button", { name: /Google 登录/ }).count(), 0, "卡片主入口应基于人工确认状态");
     if (!navigate) continue;
     await entry.click();
     await page.waitForURL(`${origin}/profiles/${profile.id}/accounts`);
-    if (profile.browserMode === "automation" && profile.googleBinding) {
-      const summary = page.locator(".profile-confirmation-summary");
-      await summary.getByText(label, { exact: true }).waitFor();
-      await summary.getByText(profile.googleBinding.email, { exact: true }).waitFor();
-      if (confirmed) await summary.getByText("人工确认时间", { exact: true }).waitFor();
-      else await summary.getByRole("button", { name: "前往实例设置", exact: true }).waitFor();
-    } else await page.locator(".vnc-google-binding-panel").waitFor();
+    const panel = page.locator(".vnc-google-binding-panel");
+    if (profile.googleBinding) {
+      const summary = panel.locator(".google-login-progress");
+      await summary.getByText(confirmed ? "已人工确认登录" : "已绑定，待人工确认", { exact: true }).waitFor();
+      await summary.getByText(`已绑定账号：${profile.googleBinding.email}`, { exact: true }).waitFor();
+      if (confirmed) await summary.getByText(/^人工确认时间/).waitFor();
+      await summary.getByRole("button", { name: confirmed ? "更新登录确认" : "确认已登录", exact: true }).waitFor();
+    } else await panel.getByRole("button", { name: "保存绑定" }).waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0, "状态入口不得自动打开登录弹窗");
-    await page.getByRole("button", { name: "返回全部实例", exact: true }).click();
+    await page.getByRole("navigation", { name: "面包屑导航" }).getByRole("link", { name: "浏览器实例" }).click();
     await page.waitForURL(`${origin}/profiles`);
     await page.locator(".profile-card").last().waitFor();
   }
@@ -257,6 +297,7 @@ async function checkProfileConfirmations(page, origin, navigate) {
 
 async function checkMcpPage(page, origin) {
   const path = "/integrations/mcp";
+  const toolCount = mcpGroups.flatMap(group => group.tools).length;
   const nav = page.getByRole("navigation", { name: "主导航" });
   const mcpNav = nav.locator(".nav-item").filter({ hasText: /^MCP$/ });
   const tools = page.locator(".mcp-page [data-mcp-tool]");
@@ -268,7 +309,10 @@ async function checkMcpPage(page, origin) {
     assert.ok((await page.locator(".mcp-page h1").textContent())?.trim().startsWith("MCP"));
   };
   await assertSelected();
-  assert.equal(await tools.count(), 35, "MCP 应展示全部 35 项工具");
+  assert.equal(await tools.count(), toolCount, "MCP 应展示全部工具");
+  for (const selector of [".mcp-tool-title code", ".mcp-tool-scope code", ".mcp-auth-info code", ".mcp-endpoint-controls input"]) {
+    assert.match(await page.locator(selector).first().evaluate(el => getComputedStyle(el).fontFamily), /^Consolas, "DejaVu Sans Mono"/);
+  }
   const address = page.getByLabel("MCP 服务地址", { exact: true });
   assert.equal(await address.inputValue(), `${origin}/mcp`, "服务地址仅由当前 origin 派生");
   assert.equal(await address.evaluate((input) => input.readOnly), true, "服务地址应只读");
@@ -277,7 +321,7 @@ async function checkMcpPage(page, origin) {
   await page.waitForFunction(() => document.querySelectorAll(".mcp-page [data-mcp-tool]").length === 1);
   assert.equal(await tools.first().getAttribute("data-mcp-tool"), "browser_fill");
   await search.fill("");
-  await page.waitForFunction(() => document.querySelectorAll(".mcp-page [data-mcp-tool]").length === 35);
+  await page.waitForFunction(count => document.querySelectorAll(".mcp-page [data-mcp-tool]").length === count, toolCount);
   // Capture a synthetic origin string inside this page only; never write the
   // system clipboard or read any existing clipboard content.
   await page.evaluate(() => {
@@ -297,6 +341,47 @@ async function checkMcpPage(page, origin) {
   await page.getByRole("button", { name: "复制地址", exact: true }).click();
   await page.waitForFunction(() => window.__layoutClipboardWrites.length === 1);
   assert.deepEqual(await page.evaluate(() => window.__layoutClipboardWrites), [`${origin}/mcp`], "复制不得包含其它信息");
+  const endpoint = `${origin}/api/v1/session/token/reveal`;
+  const field = page.getByLabel("平台访问令牌", { exact: true });
+  const show = page.getByRole("button", { name: "显示令牌", exact: true });
+  const hide = page.getByRole("button", { name: "隐藏令牌", exact: true });
+  const copy = page.getByRole("button", { name: "复制令牌", exact: true });
+  const token = "synthetic-layout-bearer-only";
+  let disclosures = 0;
+  const handler = async route => {
+    assert.equal(route.request().method(), "POST");
+    assert.equal(route.request().headers()["x-csrf-token"], "synthetic-layout-only");
+    disclosures++;
+    await route.fulfill({ json: { data: { token } } });
+  };
+  await page.route(endpoint, handler);
+  try {
+    assert.equal(await field.inputValue(), "");
+    assert.ok(await copy.isDisabled());
+    await show.click();
+    await hide.waitFor();
+    assert.equal(await field.inputValue(), token);
+    await copy.click();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }));
+    await copy.click();
+    assert.deepEqual(await page.evaluate(() => window.__layoutClipboardWrites), [`${origin}/mcp`, token, token]);
+    await hide.click();
+    assert.equal(await field.inputValue(), "");
+    await show.click();
+    await hide.waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.hidden;
+    });
+    await show.waitFor();
+    assert.equal(await field.inputValue(), "");
+    assert.ok(await copy.isDisabled());
+    assert.equal(disclosures, 2);
+    assert.ok(!await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), token));
+  } finally {
+    await page.unroute(endpoint, handler);
+  }
   await page.reload({ waitUntil: "networkidle" });
   await page.locator(".mcp-page").waitFor();
   await assertSelected();
@@ -319,9 +404,10 @@ async function checkMcpPage(page, origin) {
   await page.waitForURL(`${origin}${path}`);
   await page.locator(".mcp-page").waitFor();
   await assertSelected();
-  assert.equal(await tools.count(), 35);
+  assert.equal(await tools.count(), toolCount);
+  assert.equal(await field.inputValue(), "");
   if (page.viewportSize().width < 760) await page.waitForFunction(() => document.querySelector(".sidebar").getBoundingClientRect().right <= 0);
-  return { tools: 35, filteredTools: 1, copiedAddressOnly: true, direct: true, refreshed: true, menuSelected: true, backForward: true };
+  return { tools: toolCount, filteredTools: 1, copiedAddressOnly: true, tokenRevealCopyHide: true, direct: true, refreshed: true, menuSelected: true, backForward: true };
 }
 
 async function checkHostMetrics(page, origin) {
@@ -370,55 +456,69 @@ async function checkHostMetrics(page, origin) {
 async function checkAccountActions(page, origin) {
   const row = index => page.locator(`[data-account-id="${accounts[index].id}"]`);
   const assertActions = async () => {
-    for (const index of [1, 2, 4]) {
-      assert.equal(await row(index).getByRole("button", { name: "Google 登录", exact: true }).count(), 0, "已人工确认或已检测登录成功的账号不应显示登录入口");
+    for (const index of [1, 2]) {
+      assert.equal(await row(index).getByRole("button", { name: "Google 登录", exact: true }).count(), 0, "已人工确认的账号不应显示登录入口");
       assert.equal(await row(index).getByRole("button", { name: "打开桌面", exact: true }).count(), 1);
     }
     assert.equal(await row(0).getByRole("button", { name: "Google 登录", exact: true }).count(), 1, "未确认账号保留登录入口");
     assert.equal(await row(0).getByRole("button", { name: "打开桌面", exact: true }).count(), 0);
+    assert.equal(await row(4).getByRole("button", { name: "Google 登录", exact: true }).count(), 1, "历史检测记录不能替代人工确认");
+    assert.equal(await row(4).getByRole("button", { name: "打开桌面", exact: true }).count(), 0);
     assert.equal(await row(3).getByRole("button", { name: "打开桌面", exact: true }).count(), 0, "无头实例不提供桌面入口");
     assert.equal(await row(5).getByRole("button", { name: "创建 Chrome 实例", exact: true }).count(), 1);
   };
   await assertActions();
-  const requests = [];
-  const endpoint = `${origin}/api/v1/profiles/*/manual-sessions`;
-  const handler = async route => {
-    assert.equal(route.request().method(), "POST");
-    assert.deepEqual(route.request().postDataJSON(), { explicitStart: true });
-    const pid = new URL(route.request().url()).pathname.split("/")[4];
-    requests.push(pid);
-    return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ data: {
-      id: `manual_layout_${requests.length}`, profileId: pid,
+  // Simulate mode preparation and session creation locally, including a stopped instance.
+  const requested = [], rows = profiles();
+  const endpoint = `${origin}/api/v1/profiles**`;
+  const modeJob = `${origin}/api/v1/jobs/layout-mode`;
+  const desktop = `${origin}/profiles/*/desktop`;
+  await page.route(modeJob, route => route.fulfill({ json: { data: { status: "succeeded" } } }));
+  await page.route(desktop, route => route.fulfill({ contentType: "text/html", body: "<p>合成桌面</p>" }));
+  await page.route(endpoint, async route => {
+    const request = route.request();
+    const [, , , , pid, action] = new URL(request.url()).pathname.split("/");
+    const profile = rows.find(item => item.id === pid);
+    if (request.method() === "GET" && !action)
+      return route.fulfill({ json: { data: pid ? profile : { items: rows, total: rows.length } } });
+    if (action === "browser-mode" && request.method() === "PUT") {
+      assert.deepEqual(request.postDataJSON(), { browserMode: "vnc" });
+      profile.browserMode = "vnc";
+      return route.fulfill({ json: { data: { id: "layout-mode" } } });
+    }
+    assert.equal(action, "manual-sessions");
+    assert.equal(request.method(), "POST");
+    assert.equal(profile.browserMode, "vnc");
+    assert.deepEqual(request.postDataJSON(), { explicitStart: true });
+    requested.push(pid);
+    profile.state = "running";
+    profile.health.browserMode = "vnc";
+    return route.fulfill({ status: 201, json: { data: {
+      id: `manual_layout_${requested.length}`, profileId: pid,
       desktopPath: `/profiles/${pid}/desktop`, expiresAt: new Date(Date.now() + 600000).toISOString(),
-    } }) });
-  };
-  await page.route(endpoint, handler);
-  await page.evaluate(() => {
-    window.__accountDesktopPaths = [];
-    window.open = () => ({
-      closed: false, document: { title: "", body: { textContent: "" } }, opener: null,
-      location: { replace: path => window.__accountDesktopPaths.push(path) },
-      focus() {}, close() { this.closed = true; },
-    });
+    } } });
   });
   try {
-    for (const index of [1, 2, 4]) {
+    for (const index of [1, 2]) {
       const path = `/profiles/${profileId(index + 1)}/desktop`;
       await row(index).getByRole("button", { name: "打开桌面", exact: true }).click();
-      await page.waitForFunction(path => window.__accountDesktopPaths.includes(path), path);
+      await page.locator(`.desktop-workspace iframe[src="${path}"]:not([hidden])`).waitFor();
       assert.equal(await page.getByRole("dialog").count(), 0, "打开已登录账号桌面不应再经过选择登录实例弹窗");
+      await page.getByRole("navigation", { name: "面包屑导航" }).getByRole("link", { name: "账号管理" }).click();
     }
-    assert.deepEqual(requests, [profileId(2), profileId(3), profileId(5)], "桌面入口应打开账号对应的 Chrome，包含停止中的实例");
+    assert.deepEqual(requested, [profileId(2), profileId(3)], "桌面入口应打开账号对应的 Chrome，包含停止中的实例");
     await row(0).getByRole("button", { name: "Google 登录", exact: true }).click();
     await page.getByRole("dialog", { name: "选择登录实例", exact: true }).waitFor();
     await page.getByRole("button", { name: "取消", exact: true }).click();
   } finally {
-    await page.unroute(endpoint, handler);
+    await page.unroute(endpoint);
+    await page.unroute(modeJob);
+    await page.unroute(desktop);
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".account-manager-row").first().waitFor();
   }
   await assertActions();
-  return { manualConfirmationInBothModes: true, authenticatedAccount: true, desktopRequests: requests.length, correctProfileAndNoLoginNavigation: true, unconfirmedLoginRetained: true };
+  return { manualConfirmationInBothModes: true, historicalLoginIgnored: true, desktopRequests: requested.length, correctProfileAndNoLoginNavigation: true, unconfirmedLoginRetained: true };
 }
 
 async function checkLoginCredentials(page, origin) {
@@ -549,7 +649,7 @@ async function measure(page, options) {
       }
     }
     let actionGroups = 0;
-    for (const [i, group] of [...document.querySelectorAll("main .heading-actions,main .form-actions,main .create-profile-actions,main .vnc-password-controls,main .card-actions,main .account-manager-actions")].entries()) {
+    for (const [i, group] of [...document.querySelectorAll("main .heading-actions,main .form-actions,main .create-profile-actions,main .vnc-password-controls,main .account-manager-actions")].entries()) {
       const buttons = [...group.querySelectorAll(":scope > .button")].filter(visible);
       if (buttons.length < 2) continue;
       actionGroups++;
@@ -566,7 +666,7 @@ async function measure(page, options) {
     }
     // Prevent accidental density changes from shrinking readable text.
     const smallText = new Map();
-    const compactActions = ".heading-actions,.panel-heading,.card-actions,.table-actions,.account-manager-actions,.account-manager-binding-heading,.account-row,.vnc-password-controls,.google-login-progress-actions,.google-login-progress-title";
+    const compactActions = ".heading-actions,.panel-heading,.table-actions,.account-manager-actions,.account-manager-binding-heading,.account-row,.vnc-password-controls,.google-login-progress-actions,.google-login-progress-title";
     for (const [i, element] of [...document.querySelectorAll("main .field > label > span:first-child,main .field input:not([type='checkbox']):not([type='radio']),main .field select,main .field textarea,main .button,main .icon-button")].entries()) {
       if (!visible(element)) continue;
       const fontSize = parseFloat(getComputedStyle(element).fontSize);
@@ -584,7 +684,15 @@ async function measure(page, options) {
         smallText.set(key, (smallText.get(key) || 0) + 1);
       }
     }
-    const cardBoxes = cards ? [...document.querySelectorAll(".profile-card")].map((card) => ({ card: card.getBoundingClientRect(), footer: card.querySelector(".card-actions")?.getBoundingClientRect() })) : [];
+    const cardBoxes = cards ? [...document.querySelectorAll(".profile-card")].map((card, i) => {
+      const bounds = selector => card.querySelector(selector).getBoundingClientRect();
+      const gap = bounds(".desktop-preview").top - bounds(".tag-row").bottom;
+      if (gap < 8 || gap > 12) failures.push(`CARD_PREVIEW_GAP:${i}`);
+      const footer = bounds(".profile-card-footer"), icons = bounds(".card-account-entry"), proxy = bounds(".card-proxy");
+      if (icons.right > proxy.left || proxy.right > footer.right || Math.abs(icons.top + icons.bottom - proxy.top - proxy.bottom) > 2)
+        failures.push(`CARD_FOOTER_LAYOUT:${i}`);
+      return { card: card.getBoundingClientRect(), footer };
+    }) : [];
     for (let i = 0; i < cardBoxes.length; i++) for (let j = i + 1; j < cardBoxes.length; j++) {
       const a = cardBoxes[i], b = cardBoxes[j];
       if (Math.abs(a.card.top - b.card.top) <= 2 && a.footer && b.footer && Math.abs(a.footer.bottom - b.footer.bottom) > 2) failures.push(`CARD_FOOTER_ALIGNMENT:${i}:${j}`);

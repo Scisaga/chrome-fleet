@@ -1,29 +1,68 @@
 import { date, type Profile } from "./api";
 import { Badge, Button, Icon } from "./components";
-import { browserMode } from "./browser-mode";
+import { PlatformIcon } from "./PlatformIcon";
+import { formatProxyAddress, formatProxyHost } from "./proxy-address";
 
-export function ProfileAccountEntry({ profile, onOpen }: {
+const maxPlatformIcons = 4;
+
+function CardProxy({ proxy }: { proxy: Profile["proxy"] }) {
+  const endpoint = proxy?.enabled ? formatProxyAddress(proxy) : "";
+  const pending = proxy?.version !== proxy?.appliedVersion;
+  const label = `${endpoint || "直连"}${pending ? "，待重启生效" : ""}`;
+  return (
+    <span className="card-proxy" title={label}>
+      {pending && <span className="card-proxy-pending" role="img" aria-label="待重启生效"><Icon name="clock" size={14} /></span>}
+      {proxy && endpoint ? <>
+        <span className="card-proxy-scheme">{proxy.scheme.toUpperCase()}</span>
+        <span className="card-proxy-host">{formatProxyHost(proxy.host)}</span>
+        <span>:{proxy.port}</span>
+      </> : "直连"}
+    </span>
+  );
+}
+
+export function ProfileCardFooter({ profile, onOpen }: {
   profile: Profile;
   onOpen: () => void;
 }) {
   const binding = profile.googleBinding;
-  const confirmed = binding?.confirmationState === "confirmed";
-  const state = binding ? confirmed ? "confirmed" : "unconfirmed" : "unbound";
-  const label = binding ? confirmed ? "已人工确认登录" : "待人工确认登录" : "账号关联待完善";
+  const platforms = [
+    ...(binding ? [{ id: "google", platformName: "Google", accountUrl: "", enabled: true, confirmationState: binding.confirmationState }] : []),
+    ...(profile.platformAccounts ?? []),
+  ].map(({ id, platformName, accountUrl, enabled, confirmationState }) => {
+    const pending = confirmationState === "unconfirmed";
+    return {
+      id, name: platformName, accountUrl,
+      label: platformName + (!enabled ? "（已停用）" : pending ? "（待确认）" : ""),
+      className: !enabled ? "platform-disabled" : pending ? "platform-pending" : undefined,
+    };
+  });
+  const visible = platforms.length > maxPlatformIcons ? maxPlatformIcons - 1 : platforms.length;
+  const labels = platforms.map(platform => platform.label);
+  const description = labels.join("、") || "账号关联待完善";
+  const icons = <>
+    {!platforms.length && <Icon name="key" size={18} />}
+    {platforms.slice(0, visible).map(platform => (
+      <span key={platform.id} title={platform.label} className={platform.className}>
+        <PlatformIcon name={platform.name} accountUrl={platform.accountUrl} />
+      </span>
+    ))}
+    {platforms.length > visible && <span className="card-platform-count" title={labels.slice(visible).join("、")}>+{platforms.length - visible}</span>}
+  </>;
   return (
-    <button
-      type="button"
-      className={`card-account-entry ${state}`}
-      data-confirmation={state}
-      aria-label={`${profile.name}：${label}，查看账号状态`}
-      title={confirmed
-        ? `已记录人工登录确认${binding?.lastConfirmedAt ? `：${date(binding.lastConfirmedAt)}` : ""}，点击查看详情`
-        : binding ? "完成桌面登录后，前往账号状态页人工确认" : "查看并完善此实例的账号关联"}
-      onClick={onOpen}
-    >
-      <span><Icon name={confirmed ? "check" : binding ? "clock" : "key"} size={16} />{label}</span>
-      <span>{confirmed ? "查看详情" : binding ? "前往确认" : "查看账号"}<Icon name="arrow" size={14} /></span>
-    </button>
+    <footer className="profile-card-footer">
+      {profile.archived ? <span className="card-account-entry" title={description}>{icons}</span> : (
+        <button
+          type="button"
+          className="card-account-entry"
+          data-confirmation={binding?.confirmationState ?? "unbound"}
+          aria-label={`${profile.name}，查看账号状态，${description}`}
+          title={`查看账号状态 · ${description}`}
+          onClick={onOpen}
+        >{icons}</button>
+      )}
+      <CardProxy proxy={profile.proxy} />
+    </footer>
   );
 }
 

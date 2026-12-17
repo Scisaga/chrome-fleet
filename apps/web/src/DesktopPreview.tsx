@@ -4,7 +4,13 @@ import { Icon } from './components';
 import { remainingDesktopTime } from './desktop-workspace';
 import { desktopFramePreviews } from './desktop-frame-previews';
 
-export default function DesktopPreview({ profile, session, disabled, onOpen }: { profile: Profile; session?: ManualSession; disabled: boolean; onOpen: () => void }) {
+export default function DesktopPreview({ profile, session, disabled, opening, onOpen }: {
+  profile: Profile;
+  session?: ManualSession;
+  disabled: boolean;
+  opening: boolean;
+  onOpen: () => void;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const image = useRef<string | undefined>(undefined);
   const [frame, setFrame] = useState<{ url: string; sampledAt: string }>();
@@ -82,13 +88,17 @@ export default function DesktopPreview({ profile, session, disabled, onOpen }: {
   const stopped = profile.state === 'stopped';
   const stale = preview && now - Date.parse(preview.sampledAt) > 15000;
   const label = stopped ? '已停止' : preview ? stale ? '画面较旧' : '最近画面' : legacy ? session ? '正在读取桌面画面' : '打开桌面后可预览' : loading ? '加载中' : '预览不可用';
-  return <button ref={ref} className="desktop-preview" type="button" disabled={disabled || denied}
-    onClick={onOpen} aria-label={`${stopped ? '启动并打开' : '打开'} ${profile.name} 的桌面`}
+  const action = stopped ? '启动并进入 VNC' : '进入 VNC 桌面';
+  return <button ref={ref} type="button" className="desktop-preview"
+    disabled={disabled || denied} aria-busy={opening} onClick={onOpen}
+    aria-label={`${action} · ${profile.name}`}
     data-preview-source={preview ? preview === vncFrame ? 'vnc' : 'agent' : undefined}
     data-preview-state={stopped ? 'stopped' : preview ? stale ? 'stale' : 'live' : legacy ? session ? 'loading' : 'legacy' : loading ? 'loading' : 'unavailable'}>
     {preview ? <img src={preview.url} alt={`${profile.name} 最近一次桌面画面`} /> : <span className="desktop-preview__empty"><Icon name="desktop" size={30} /><span>{denied ? '无桌面查看权限' : profile.headless ? '无头实例' : stopped ? '实例已停止' : legacy ? session ? '正在读取已有桌面…' : '旧镜像：打开桌面后可预览' : loading ? '正在读取桌面…' : '预览不可用'}</span></span>}
     {session && <span className="desktop-preview__lease">人工接管中 · 剩余 {remainingDesktopTime(session.expiresAt, now)}</span>}
-    <span className="desktop-preview__status"><span className="small-dot" />{label}{preview && <time dateTime={preview.sampledAt}>更新于 {new Date(preview.sampledAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</time>}</span>
-    <span className="desktop-preview__open"><Icon name="desktop" />{stopped ? '启动并打开' : '进入桌面'}</span>
+    <span className="desktop-preview__status"><span className="small-dot" />{stopped && !disabled && !denied ? action : label}{preview && <time dateTime={preview.sampledAt}>更新于 {new Date(preview.sampledAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}</time>}</span>
+    <span className="desktop-preview__open" aria-hidden="true">
+      {opening ? <><span className="spinner" />正在打开桌面…</> : <><Icon name="desktop" size={18} />{action}</>}
+    </span>
   </button>;
 }

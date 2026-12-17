@@ -101,7 +101,7 @@ export async function createApp(
     try {
       const p = auth.authenticate(req);
       return {
-        data: { authenticated: true, csrfToken: p.csrfToken },
+        data: { authenticated: true, csrfToken: p.csrfToken, canRevealToken: auth.canRevealToken(p) },
         requestId: req.id,
       };
     } catch {
@@ -119,9 +119,24 @@ export async function createApp(
       maxAge: 8 * 3600,
     });
     return {
-      data: { authenticated: true, csrfToken: login.csrfToken },
+      data: { authenticated: true, csrfToken: login.csrfToken, canRevealToken: login.canRevealToken },
       requestId: req.id,
     };
+  });
+  app.post("/api/v1/session/token/reveal", async (req) => {
+    const p = auth.authenticate(req);
+    auth.csrf(req, p);
+    if (!originPolicy.acceptsOrigin(req.headers.origin, req.headers.host, true))
+      throw new FleetError("ORIGIN_REJECTED", "查看令牌需要同源请求", 403);
+    z.object({}).strict().parse(req.body);
+    try {
+      const token = auth.revealToken(p);
+      service.audit(p.id, "platform_token_reveal");
+      return { data: { token }, requestId: req.id };
+    } catch (error) {
+      service.audit(p.id, "platform_token_reveal", undefined, "failed");
+      throw error;
+    }
   });
   app.delete("/api/v1/session", async (req, reply) => {
     const p = auth.authenticate(req);

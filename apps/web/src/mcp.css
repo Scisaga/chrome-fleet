@@ -1,15 +1,18 @@
-.mcp-page { min-width: 0; width: 100%; }
+.mcp-page { min-width: 0; width: 100%; font-family: var(--font-mono); font-variant-ligatures: none; }
+.mcp-page code { font-family: inherit; }
 .mcp-heading-icon { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid #e8e2f7; border-radius: 8px; color: #9381c7; background: #f1eefb; flex-shrink: 0; }
-.mcp-connection .panel-heading { flex-wrap: wrap; }
-.mcp-connection .panel-heading > .tag { flex-shrink: 0; margin-top: 2px; }
-.mcp-endpoint-label { display: block; color: #6e788d; font-size: 14px; margin-bottom: 6px; }
+.mcp-connection { container-type: inline-size; }
+.app-shell .mcp-connection .panel-heading { flex-wrap: wrap; align-items: center; margin-bottom: 4px; gap: 4px 8px; }
+.mcp-connection-description { font-size: 13px; color: #798498; margin-bottom: 12px; line-height: 1.65; }
 .mcp-endpoint-controls { display: flex; align-items: center; gap: 8px; }
-.mcp-endpoint-controls > input { min-width: 0; font-family: "SFMono-Regular", Consolas, monospace; }
+.mcp-endpoint-controls + .mcp-endpoint-controls { margin-top: 10px; }
+.mcp-endpoint-controls > label { flex: 0 0 96px; color: #6e788d; font-size: 14px; }
+.mcp-endpoint-controls > input { min-width: 0; flex: 1; }
 .mcp-endpoint-controls > .button { flex-shrink: 0; }
-.mcp-auth-info { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; color: #8a94a5; font-size: 13px; }
+.mcp-auth-info { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; color: #8a94a5; font-size: 13px; }
 .mcp-auth-info strong { color: #687389; margin-left: 6px; font-weight: 500; }
 .mcp-auth-info > code { color: #7b6b9e; padding: 4px 8px; background: #f7f5fc; border-radius: 4px; overflow-wrap: anywhere; }
-.mcp-connection-hint { font-size: 13px; color: #8993a5; margin: 10px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+.mcp-connection-hint { font-size: 13px; color: #788397; margin: 6px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
 .mcp-page > .notice { margin-bottom: 20px; }
 .mcp-catalog-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
 .mcp-catalog-toolbar > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; }
@@ -49,4 +52,13 @@
   .mcp-auth-info { gap: 8px; }
   .mcp-auth-info > code { width: 100%; }
 }
-@media (max-width: 390px) { .mcp-endpoint-controls { flex-wrap: wrap; } .mcp-endpoint-controls > input { flex: 1 1 100%; } }
+@container (max-width: 680px) {
+  .mcp-endpoint-controls { flex-wrap: wrap; gap: 5px; }
+  .mcp-endpoint-controls > label { flex: 1 0 auto; }
+  .mcp-endpoint-controls > input { order: 1; flex-basis: 100%; }
+  .app-shell .mcp-endpoint-controls > .button { min-height: 34px; padding: 6px 7px; gap: 4px; }
+  .mcp-endpoint-controls .button svg { width: 16px; height: 16px; }
+}
+@container (max-width: 290px) {
+  .mcp-endpoint-controls .button svg { display: none; }
+}

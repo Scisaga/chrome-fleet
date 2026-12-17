@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, items, message, type Platform, type PlatformInput } from "./api";
 import { Badge, Button, Empty, Field, Modal, Notice } from "./components";
+import { PlatformIcon } from "./PlatformIcon";
 import "./platforms.css";
 
 export async function loadPlatforms() {
@@ -35,14 +36,24 @@ export default function PlatformsPage() {
     } catch (failure) { setError(message(failure)); }
     finally { setBusy(""); }
   }
-  return <section>
+  return <section className="platforms-page">
     <div className="page-heading"><div><div className="eyebrow">PLATFORMS</div><h1>平台管理</h1><p>维护 Google 关联平台的首页、登录入口和账户设置页地址。</p></div><div className="heading-actions"><Button icon="refresh" busy={loading} onClick={() => void load()}>刷新</Button><Button icon="plus" variant="primary" onClick={() => setEditor({})}>新增平台</Button></div></div>
     <Notice>请在浏览器实例详情中登记关联平台，并在桌面完成登录后人工确认。这里的地址供用户自行访问。</Notice>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="platform-grid">{platforms.map(platform => <article className="panel platform-config" key={platform.id} data-platform-id={platform.id}>
-      <div className="panel-heading"><h2>{platform.name}</h2><Badge value={platform.enabled ? "authenticated" : "stopped"} label={platform.builtin ? "内置" : platform.enabled ? "已启用" : "已停用"} /></div>
+      <div className="panel-heading">
+        <div className="platform-title">
+          <PlatformIcon name={platform.name} accountUrl={platform.accountUrl} />
+          <h2>{platform.name}</h2>
+          <Badge value={platform.enabled ? "authenticated" : "stopped"} label={platform.builtin ? "内置" : platform.enabled ? "已启用" : "已停用"} />
+        </div>
+        {!platform.builtin && <div className="heading-actions">
+          <Button icon="edit" onClick={() => setEditor({ platform })}>编辑</Button>
+          <Button busy={busy === platform.id} onClick={() => void change(platform)}>{platform.enabled ? "停用" : "启用"}</Button>
+          <Button variant="danger" disabled={busy === platform.id} onClick={() => void change(platform, true)}>删除</Button>
+        </div>}
+      </div>
       <dl className="info-list"><div><dt>平台首页</dt><dd>{platform.homeUrl}</dd></div><div><dt>账户设置页</dt><dd>{platform.accountUrl}</dd></div><div><dt>登录入口</dt><dd>{platform.loginUrl}</dd></div></dl>
-      {!platform.builtin && <div className="heading-actions"><Button icon="edit" onClick={() => setEditor({ platform })}>编辑</Button><Button busy={busy === platform.id} onClick={() => void change(platform)}>{platform.enabled ? "停用" : "启用"}</Button><Button variant="danger" disabled={busy === platform.id} onClick={() => void change(platform, true)}>删除</Button></div>}
     </article>)}</div>
     {!loading && !platforms.length && <Empty title="暂无平台" />}
     {editor && <PlatformEditor platform={editor.platform} onClose={() => setEditor(undefined)} onSaved={() => { setEditor(undefined); void load(); }} />}

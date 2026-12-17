@@ -71,7 +71,7 @@ const rejected = [], counts = new Map();
 const json = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(data)); };
 function fixture(url, locale) {
   const path = url.pathname.slice("/api/v1".length);
-  if (path === "/session") return { authenticated: true, csrfToken: "synthetic-documentation-fixture" };
+  if (path === "/session") return { authenticated: true, csrfToken: "synthetic-documentation-fixture", canRevealToken: true };
   if (path === "/host-metrics") return { scope: "host", available: true, sampledAt: now, cpuPercent: 23.4, cpuCount: 8, memoryBytes: 10.5 * 1024 ** 3, memoryTotalBytes: 32 * 1024 ** 3, memoryPercent: 32.8125 };
   if (path === "/profiles") return { items: profiles(locale), total: 4 };
   if (path === "/google-accounts") return { items: accounts(locale), total: emails.length };

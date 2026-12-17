@@ -102,15 +102,27 @@
 .app-shell .advanced-options .form-grid { margin-top: 16px; }
 .app-shell .version-pin { padding-top: 14px; margin-top: 16px; }
 
-.app-shell .stats-grid { gap: 16px; margin-bottom: 20px; }
-.app-shell .stat-card { padding: 16px; }
-.app-shell .stat-card strong { margin: 6px 0; }
-@media (min-width: 1101px) {
+.app-shell .stats-grid { container: instance-stats / inline-size; gap: 16px; margin-bottom: 20px; }
+.app-shell .stat-card strong { margin: 0; }
+.app-shell .stat-card small { line-height: 1.5; }
+/* Let the caption use the full card width until it fits alongside the count. */
+@container instance-stats (width < 1152px) {
+  .app-shell .stat-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto 1fr;
+    gap: 4px 6px;
+    padding: 12px 10px;
+  }
+  .app-shell .stat-card > div { display: contents; }
+  .app-shell .stat-icon { grid-area: 1 / 2 / 3; margin-top: 0; }
+  .app-shell .stat-card strong { font-size: 26px; }
+  .app-shell .stat-card small { grid-column: 1 / -1; text-wrap: balance; }
+}
+@container instance-stats (width >= 1152px) {
   .app-shell .stat-card { padding: 14px 16px; align-items: center; }
   .app-shell .stat-card > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; }
   .app-shell .stat-label { grid-column: 1 / -1; }
-  .app-shell .stat-card strong { margin: 0; }
-  .app-shell .stat-card small { line-height: 1.5; }
 }
 .app-shell .section-toolbar { margin-bottom: 16px; gap: 12px; }
 .app-shell .segment { height: 38px; }
@@ -124,21 +136,12 @@
   flex-direction: column;
 }
 .app-shell .profile-card.is-running { padding-top: 15px; }
-.app-shell .tag-row { min-height: 30px; margin: 8px 0 12px; }
 .app-shell .card-details { gap: 12px; padding-bottom: 16px; }
-.app-shell .resource-metrics-card { margin-bottom: 16px; }
+.app-shell .resource-metrics-card { margin-bottom: 12px; }
 .app-shell .resource-metrics { padding: 10px 12px; }
 .app-shell .resource-metrics-values { gap: 12px; }
 .app-shell .resource-metric { gap: 3px; }
 .app-shell .resource-metrics-caption { margin-top: 7px; }
-.app-shell .card-account-entry { margin-top: auto; padding-block: 10px; }
-.app-shell .profile-card:not(:has(.card-account-entry)) .card-actions { margin-top: auto; }
-.app-shell .card-actions {
-  margin-inline: calc(0px - var(--card-inset));
-  padding: 10px 12px;
-  gap: 6px;
-}
-.app-shell .card-actions .button { min-height: 34px; padding: 7px 9px; }
 .app-shell .list-foot { margin-block: 16px; }
 .app-shell .bottom-note { margin-top: 16px; padding-top: 14px; }
 .app-shell .info-list > div { padding-block: 10px; gap: 16px; }
@@ -184,12 +187,13 @@
 .app-shell .create-profile-actions > .button { min-height: 40px; padding: 10px 16px; }
 
 @media (min-width: 761px) and (max-width: 1180px) {
-  .app-shell .cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .app-shell .account-manager-actions { padding-top: 10px; }
 }
 @media (max-width: 1100px) {
+  .app-shell .stats-grid { gap: 12px; }
   .app-shell .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .app-shell .detail-heading { gap: 12px; }
+  .app-shell .cards-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 }
 @media (max-width: 760px) {
   :root { --workspace-inset: 18px; --panel-inset: 18px; --section-gap: 14px; }
@@ -202,9 +206,7 @@
   .app-shell .detail-meta { margin-left: 52px; }
   .app-shell .detail-heading > .heading-actions { align-self: flex-start; }
   .app-shell .detail-tabs { gap: 22px; margin-bottom: 18px; }
-  .app-shell .stats-grid { gap: 12px; margin-bottom: 18px; }
-  .app-shell .stat-card { padding: 14px; }
-  .app-shell .stat-card strong { font-size: 28px; }
+  .app-shell .stats-grid { margin-bottom: 18px; }
   .app-shell .form-grid { gap: 14px; }
   .app-shell .create-profile-form { padding: 18px; }
   .app-shell .create-profile-layout > .back-link { margin-bottom: 14px; }
@@ -213,13 +215,13 @@
   .app-shell .account-manager-column-head { padding-inline: 16px; }
 }
 @media (max-width: 570px) {
+  .app-shell .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .app-shell .account-manager-associations { padding-left: 0; }
   .app-shell .account-manager-actions { padding-top: 10px; }
   .app-shell .account-manager .account-manager-heading > .button { padding: 10px; min-height: 40px; }
 }
 @media (max-width: 470px) {
   :root { --workspace-inset: 16px; --panel-inset: 16px; }
-  .app-shell .cards-grid { grid-template-columns: minmax(0, 1fr); }
   .app-shell .profile-card { --card-inset: 16px; }
   .app-shell .form-grid,
   .app-shell .form-grid.three { grid-template-columns: minmax(0, 1fr); }

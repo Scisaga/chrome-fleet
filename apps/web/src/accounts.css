@@ -583,14 +583,6 @@
     height: 14px;
   }
 }
-@font-face {
-  font-family: "DejaVu Sans Mono";
-  src: url("/fonts/dejavu-sans-mono.ttf") format("truetype");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
 .app-shell .account-manager .account-password > input[readonly],
 .app-shell .account-manager .account-editor input[name="password"] {
   font-family: "DejaVu Sans Mono", ui-monospace, monospace;

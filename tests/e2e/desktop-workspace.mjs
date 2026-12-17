@@ -19,6 +19,7 @@ try {
   const thumbnails = new Map();
   let sequence = 0;
   let denyManual = false;
+  let deniedPreview;
   const profileRows = ['A', 'B', 'C', 'D'].map((name, i) => ({
     id: `cf_00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, name: `测试桌面 ${name}`, browserMode: 'vnc', state: 'running', tags: [],
     startupPolicy: 'on_demand', idleTimeoutMinutes: 15, headless: false, accounts: [],
@@ -59,6 +60,7 @@ try {
       const action = match?.[2];
       if (profile && !action) data = profile;
       else if (profile && method === 'POST' && ['/manual-sessions', '/google-login', '/platforms/github/login'].includes(action)) {
+        if (action === '/manual-sessions' && profile.state === 'stopped') assert.equal(request.postDataJSON().explicitStart, true);
         profile.state = 'running'; data = createSession(profile);
         if (action === '/google-login') data.googleLogin = { status: 'waiting', browserMode: 'vnc', expectedEmail: profile.googleBinding.email };
       } else if (profile && method === 'PUT' && action === '/browser-mode') {
@@ -75,6 +77,7 @@ try {
     const id = new URL(route.request().url()).pathname.split('/')[2];
     const profile = profileRows.find(profile => profile.id === id);
     previewReads.set(id, (previewReads.get(id) || 0) + 1);
+    if (id === deniedPreview) return route.fulfill({ status: 403, json: { code: 'SCOPE_DENIED' } });
     if (profile.health.desktopPreviewAvailable !== true) return route.fulfill({ status: 503, json: { code: 'DESKTOP_PREVIEW_UNAVAILABLE' } });
     if (profile.state === 'running') cached.add(id);
     if (!cached.has(id)) return route.fulfill({ status: 503, json: { code: 'DESKTOP_PREVIEW_UNAVAILABLE' } });
@@ -96,10 +99,25 @@ try {
     </script></body></html>` });
   });
   const card = index => page.locator(`#profile-card-${profileRows[index].id}`);
+  const profilesNav = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /^浏览器实例/ });
+  const crumb = name => page.getByRole('navigation', { name: '面包屑导航' }).getByRole('link', { name, exact: true });
   const workspace = page.getByRole('region', { name: '远程桌面工作区' });
   const visibleFrame = () => page.locator('.desktop-workspace iframe:not([hidden])');
   const frame = index => page.frameLocator(`iframe[data-session-id="${[...sessions.values()].find(session => session.profileId === profileRows[index].id)?.id}"]`);
-  const expand = async index => { await card(index).getByRole('button', { name: '打开桌面', exact: true }).click(); await visibleFrame().waitFor(); await workspace.getByRole('button', { name: '剪贴板', exact: true }).waitFor({ state: 'visible' }); };
+  const details = page.locator('.detail-heading');
+  const expand = async (index, keyboard = false) => {
+    const before = mutations.length;
+    const profile = profileRows[index];
+    const retained = [...sessions.values()].some(session => session.profileId === profile.id);
+    const preview = card(index).getByRole('button', { name: /进入 VNC/ });
+    if (keyboard) await preview.press('Enter');
+    else await preview.click();
+    await visibleFrame().waitFor();
+    await frame(index).locator('html[data-active="true"]').waitFor({ state: 'attached' });
+    await workspace.getByRole('button', { name: '剪贴板', exact: true }).waitFor();
+    assert.equal(page.url(), `${base}/profiles`, 'the preview opens VNC over the grid');
+    assert.deepEqual(mutations.slice(before), retained ? [] : [`POST /api/v1/profiles/${profile.id}/manual-sessions`]);
+  };
   const thumbnailPage = await context.newPage();
   await thumbnailPage.setViewportSize({ width: 640, height: 400 });
   for (const profile of profileRows) {
@@ -107,19 +125,60 @@ try {
     thumbnails.set(profile.id, await thumbnailPage.screenshot());
   }
   await thumbnailPage.close();
+  deniedPreview = profileRows[0].id;
+  profileRows[1].headless = true;
+  profileRows[2].state = 'starting';
+  profileRows[3].archived = true;
+  await page.goto(`${base}/profiles`);
+  await card(0).getByText('无桌面查看权限').waitFor();
+  for (const index of [0, 1, 2]) assert.ok(await card(index).locator('.desktop-preview').isDisabled());
+  await page.getByRole('button', { name: /^已归档/ }).click();
+  assert.ok(await card(3).locator('.desktop-preview').isDisabled());
+  deniedPreview = undefined;
+  profileRows[1].headless = false;
+  profileRows[2].state = 'running';
+  profileRows[3].archived = false;
   await page.goto(`${base}/profiles`);
   await card(0).locator('[data-preview-state="live"]').waitFor();
   assert.equal(mutations.length, 0, 'viewing previews must never acquire a lease');
+  assert.equal(await page.locator('.profile-card .card-actions').count(), 0);
+  assert.equal(await card(0).getByRole('button', { name: /关闭|重启|设置/ }).count(), 0);
+  assert.ok(await card(0).getByRole('button', { name: '进入 VNC 桌面 · 测试桌面 A' }).isEnabled());
   await page.screenshot({ path: join(artifacts, 'cards.png'), fullPage: true });
+  await card(0).click({ position: { x: 8, y: 16 } });
+  await page.waitForURL(`${base}/profiles/${profileRows[0].id}/overview`);
+  await crumb('浏览器实例').click();
+  await card(0).locator('.card-account-entry').click();
+  await page.waitForURL(`${base}/profiles/${profileRows[0].id}/accounts`);
+  await crumb('浏览器实例').click();
+  assert.equal(mutations.length, 0, 'opening either detail view leaves the instance untouched');
   await expand(0); const aSession = [...sessions.values()][0].id;
   await frame(0).getByRole('heading', { name: '测试桌面 A' }).waitFor();
   await workspace.getByRole('button', { name: '缩回卡片' }).click();
-  await card(0).waitFor({ state: 'visible' }); assert.equal(sessions.size, 1); assert.ok(sessions.has(aSession));
+  // Restoring a desktop tab from the grid leaves the underlying route at /profiles.
+  await workspace.getByRole('tab', { name: '测试桌面 A' }).click();
+  await visibleFrame().waitFor();
+  await profilesNav.click();
+  await card(0).and(page.locator('.is-desktop-return')).waitFor();
+  await frame(0).locator('html[data-active="false"]').waitFor({ state: 'attached' });
+  assert.equal(sessions.size, 1); assert.ok(sessions.has(aSession));
   await card(0).getByText(/人工接管中/).waitFor();
   const firstOpenMutations = mutations.length;
-  await expand(0);
+  await expand(0, true);
   assert.equal(mutations.length, firstOpenMutations, 'reopening a valid instance reuses its session');
-  await workspace.getByRole('button', { name: '缩回卡片' }).click();
+  await crumb('浏览器实例').click();
+  await card(0).waitFor();
+  await card(0).getByRole('button', { name: profileRows[0].name, exact: true }).press('Enter');
+  await page.getByRole('tab', { name: '实例设置' }).click();
+  await crumb(profileRows[0].name).press('Enter');
+  await page.waitForURL(`${base}/profiles/${profileRows[0].id}/overview`);
+  await crumb('浏览器实例').click();
+  await page.waitForURL(`${base}/profiles`);
+  await workspace.getByRole('tab', { name: '测试桌面 A' }).click();
+  await visibleFrame().waitFor();
+  await crumb('工作空间').click();
+  await card(0).waitFor();
+  assert.equal(mutations.length, firstOpenMutations, 'breadcrumb navigation preserves the original lease');
   await expand(1); await workspace.getByRole('tab', { name: '测试桌面 A' }).click();
   await frame(0).locator('html[data-active="true"]').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.desktop-workspace iframe').length === 2);
@@ -161,15 +220,33 @@ try {
   await page.waitForFunction(() => document.querySelector('.sidebar').getBoundingClientRect().right <= 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: join(artifacts, 'workspace-mobile.png') });
-  await workspace.getByRole('button', { name: '缩回卡片' }).click();
+  await page.getByRole('button', { name: '打开导航' }).click();
+  await profilesNav.click();
+  await page.getByRole('button', { name: '关闭导航' }).waitFor({ state: 'detached' });
   await card(1).waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: join(artifacts, 'cards-mobile.png'), fullPage: true });
+  await expand(1);
+  await workspace.getByRole('button', { name: '缩回卡片' }).click();
   await page.setViewportSize({ width: 1440, height: 1050 });
-  await card(1).getByRole('button', { name: '关闭', exact: true }).click();
+  await card(1).locator('.resource-metrics-card').click();
+  await details.getByRole('button', { name: '关闭实例', exact: true }).click();
+  await details.getByRole('button', { name: '启动实例', exact: true }).waitFor();
+  await crumb('浏览器实例').click();
   await card(1).locator('[data-preview-state="stopped"] img').waitFor();
   assert.equal(sessions.size, 3, 'stopping a minimized instance releases its own manual session');
   assert.equal(await card(1).locator('img').count(), 1, 'stopped instance retains its last image');
+  const beforeDetails = mutations.length;
+  await card(1).locator('.tag-row').click();
+  await details.getByRole('button', { name: '启动并打开桌面', exact: true }).waitFor();
+  assert.equal(mutations.length, beforeDetails, 'stopped profiles must stay stopped when opening details');
+  await crumb('浏览器实例').click();
+  await card(1).locator('.desktop-preview__status').filter({ hasText: '启动并进入 VNC' }).waitFor();
+  await expand(1);
+  assert.equal(profileRows[1].state, 'running');
+  await workspace.locator('summary').click();
+  await workspace.getByRole('button', { name: '结束人工接管', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.desktop-workspace [role="tab"]').length === 3);
   const beforeReload = mutations.length;
   await page.reload(); await workspace.getByRole('tab', { name: '测试桌面 A' }).waitFor();
   assert.equal(await page.locator('.desktop-workspace iframe').count(), 0, 'refresh restores tabs in minimized state');
@@ -227,5 +304,5 @@ try {
   await page.getByLabel('平台访问令牌').waitFor();
   assert.equal(await page.locator('.desktop-preview img').count(), 0);
   assert.deepEqual(errors, []); assert.deepEqual(unexpected, []);
-  console.log(`通过：卡片预览、多桌面与三连接LRU、缩回及导航保留租约、全屏/剪贴板/390px布局、旧镜像VNC缩略图与只读恢复、不创建租约、失权及退出清除画面。合成截图：${artifacts}`);
+  console.log(`通过：卡片预览、多桌面与三连接LRU、侧栏及面包屑缩回并保留会话、全屏/剪贴板/390px布局、旧镜像VNC缩略图与只读恢复、不创建租约、失权及退出清除画面。合成截图：${artifacts}`);
 } finally { await browser.close(); }

@@ -1,4 +1,4 @@
-import { date, type PlatformAccount, type Profile } from "./api";
+import { date, type PlatformAccount } from "./api";
 import { Badge } from "./components";
 import "./platforms.css";
 
@@ -14,8 +14,4 @@ export function PlatformAccountList({ accounts, children }: { accounts: Platform
     </div>
     <div className="platform-account-actions"><Badge value={account.authState} label={!account.enabled ? "平台已停用" : account.confirmationState === "confirmed" ? "已人工确认登录" : "待人工确认"} />{children?.(account)}</div>
   </div>)}</div>;
-}
-
-export function ProfilePlatformTags({ profile }: { profile: Profile }) {
-  return <div className="platform-tags">{profile.platformAccounts?.map(account => <span key={account.id} title={account.lastConfirmedAt ? `人工确认 ${date(account.lastConfirmedAt)}` : "请到实例详情人工确认"}>{account.platformName} <Badge value={account.authState} label={!account.enabled ? "已停用" : account.confirmationState === "confirmed" ? "已人工确认" : "待人工确认"} /></span>)}</div>;
 }

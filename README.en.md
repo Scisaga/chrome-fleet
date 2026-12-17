@@ -83,7 +83,7 @@ These English documentation previews use the actual frontend with localized demo
 
 ### In-page desktops and card previews
 
-Choose **Desktop** on a card to expand Chrome inside the current page. Switch open desktops with the tabs and use the toolbar for the clipboard, fullscreen or **Back to cards**. Minimizing or navigating to another management page preserves manual control until you end it or the session expires. The three most recently used desktops keep their connections; other tabs reconnect when selected.
+Select a card’s preview to open its VNC desktop. This reuses an active session or starts the instance if it is stopped. Select the instance name to view details, start, stop, restart or configure the instance. Switch open desktops with the tabs and use the toolbar for the clipboard, fullscreen or **Back to cards**. Minimizing or navigating to another management page preserves manual control until you end it or the session expires. The three most recently used desktops keep their connections. Other tabs reconnect when selected.
 
 [![In-page desktop workspace: desktop tabs, connection status, session countdown, clipboard and minimize controls](docs/images/screenshots/en/desktop-workspace.png)](docs/images/screenshots/en/desktop-workspace.png)
 
@@ -160,7 +160,7 @@ To access the service from another device, configure `FLEET_BIND_ADDRESS`, `FLEE
 
 Account binding, manual confirmation and the website's actual login state are recorded separately. Initial login, CAPTCHAs and two-factor authentication require human interaction. Preserving the user directory does not guarantee that a website will never ask you to sign in again. See [Account login and session recovery](docs/session-recovery.md#google-人工登录与实例绑定) for details.
 
-For platform accounts first created through Google, configure the URLs in platform management, then register and manually confirm the account in the instance's account status tab. See [Linked platforms and manual confirmation](docs/session-recovery.md#google-关联平台与人工确认) for Bilibili and GitHub URL examples and instructions.
+For platform accounts first created through Google, configure the URLs in platform management, then register and manually confirm the account in the instance's account status tab. See [Linked platforms and manual confirmation](docs/session-recovery.md#google-关联平台与人工确认) for Bilibili, GitHub and X URL examples and instructions.
 
 ## Browser automation with MCP
 
@@ -173,7 +173,7 @@ MCP is built into the management service. With Streamable HTTP, connect directly
 | Authentication | Bearer Token |
 | Token | The platform access token used for the management interface, or a separate token restricted to specific instances and scopes |
 
-If your client accepts request headers, set `Authorization: Bearer <platform-access-token>`.
+MCP requires a token on both localhost and the LAN. If you signed in with the initial admin token, you can reveal and copy it on the **MCP** page. If your client accepts request headers, set `Authorization: Bearer <platform-access-token>`.
 
 The **MCP** page in the dashboard sidebar lets you copy the server URL and search **34 tools across 6 categories**, with descriptions and required permissions.
 

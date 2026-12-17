@@ -31,8 +31,12 @@ test('origin configuration accepts exact LAN/WireGuard/loopback origins and reje
 test('REST and integrated HTTP MCP accept each configured authority and reject cross-authority Origin', async () => {
   const f = await fixture(config);
   try {
+    const { sid } = f.auth.login(fixtureToken);
     for (const origin of [...lanOrigins, 'http://127.0.0.1:8080']) {
       const headers = { host: new URL(origin).host, origin };
+      const withoutBearer = await f.request('POST', '/mcp', {}, '', { ...headers, cookie: `fleet_session=${sid}` });
+      assert.equal(withoutBearer.statusCode, 401, 'MCP requires a Bearer token even on trusted networks with a Web session');
+      assert.equal(withoutBearer.headers['www-authenticate'], 'Bearer');
       const listed = await f.request('GET', '/api/v1/profiles', undefined, fixtureToken, headers); assert.equal(listed.statusCode, 200, listed.body);
       const initialized = await f.request('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'lan-origin-test', version: '1' } } }, fixtureToken, { ...headers, accept: 'application/json, text/event-stream' });
       assert.equal(initialized.statusCode, 200, initialized.body); assert.equal(initialized.json().result.protocolVersion, '2025-11-25');
