@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, symlink, rename, mkdir, rm, access } from 'node:fs/promises';
+import { writeFile, readFile, symlink, rename, mkdir, rm, access, open, stat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createAuthSite } from '../fixtures/auth-site.js';
 import { fixture, fixtureToken, eventually } from './helpers/fleet.js';
@@ -18,6 +18,25 @@ test('REST requires credentials, enforces scopes/profile boundaries and strips p
     assert.equal(detail.body.includes('agentTokenRef'), false); assert.equal(detail.body.includes('keyringSecretRef'), false);
     const badOrigin = await f.request('GET', '/api/v1/profiles', undefined, fixtureToken, { origin: 'https://evil.invalid' }); assert.equal(badOrigin.statusCode, 403);
     const badHost = await f.request('GET', '/api/v1/profiles', undefined, fixtureToken, { host: 'evil.invalid' }); assert.equal(badHost.statusCode, 403);
+  } finally { await f.close(); }
+});
+test('profile preparation replaces read-only credentials without changing a live reader', async () => {
+  const f = await fixture();
+  try {
+    const { id } = await f.create();
+    const profile = f.service.profile(id);
+    const folder = join(f.root, 'profiles', id, 'secrets');
+    const path = join(folder, 'vnc-password');
+    const reader = await open(path, 'r');
+    try {
+      profile.vncSecretRef = f.service.vault.put('fixture2');
+      f.service.prepareFiles(profile);
+      assert.equal(await reader.readFile('utf8'), 'fixture1');
+      assert.equal(await readFile(path, 'utf8'), 'fixture2');
+      for (const file of ['agent-token', 'keyring-password', 'vnc-password'])
+        assert.equal((await stat(join(folder, file))).mode & 0o777, 0o400);
+      assert.ok(!(await readdir(folder)).some(file => file.startsWith('pending_')));
+    } finally { await reader.close(); }
   } finally { await f.close(); }
 });
 test('Idempotency-Key deduplicates profile creation, conflicts on new contents and scopes keys to identity', async () => {

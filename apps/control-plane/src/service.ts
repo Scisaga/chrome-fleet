@@ -386,10 +386,18 @@ export class FleetService {
       ["keyring-password", p.keyringSecretRef],
       ["vnc-password", p.vncSecretRef],
     ]) {
-      writeFileSync(join(secret, filename), this.vault.get<string>(ref), {
-        mode: 0o400,
-      });
-      chmodSync(join(secret, filename), 0o400);
+      // The previous file is read-only. Publish the complete replacement
+      // without granting write access or truncating a live reader's file.
+      const target = join(secret, filename);
+      const tmp = join(secret, id("pending"));
+      try {
+        writeFileSync(tmp, this.vault.get<string>(ref), { flag: "wx", mode: 0o400 });
+        chmodSync(tmp, 0o400);
+        if (process.getuid?.() === 0) chownSync(tmp, 1000, 1000);
+        renameSync(tmp, target);
+      } finally {
+        rmSync(tmp, { force: true });
+      }
     }
     if (process.getuid?.() === 0) {
       for (const d of [
